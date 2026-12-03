@@ -1,0 +1,10 @@
+node_modules/
+.netlify/
+.DS_Store
+Thumbs.db
+*.log
+*.key
+*.pem
+project.private.config.json
+release/wechat-fortified-*
+dist-platforms/

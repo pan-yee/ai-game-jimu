@@ -1,0 +1,8 @@
+{
+  "name": "积木小队",
+  "short_name": "积木小队",
+  "version": "1.0.0",
+  "orientation": "landscape",
+  "minPlatformVersion": "2.4.0",
+  "entry": "index.html"
+}

@@ -1,0 +1,10 @@
+{
+  "projectname": "block-squad-jimu-douyin",
+  "appid": "tt_placeholder_appid",
+  "compileType": "game",
+  "setting": {
+    "urlCheck": false,
+    "es6": true,
+    "minified": true
+  }
+}

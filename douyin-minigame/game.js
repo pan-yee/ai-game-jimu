@@ -1,0 +1,8 @@
+'use strict';
+const { PlatformManager } = require('./PlatformManager');
+const sdk = typeof tt !== 'undefined' ? tt : null;
+const pm = new PlatformManager('douyin', sdk);
+pm.initShare('积木小队：5×5自由拼装战车，0.25秒完美弹反炸碎巨型Boss！', './og-cover.jpg');
+if (typeof globalThis !== 'undefined') {
+  globalThis.__BLOCK_SQUAD_PLATFORM__ = pm;
+}

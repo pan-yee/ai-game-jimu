@@ -1,0 +1,1740 @@
+import {
+  ALL_STAGES,
+  BATTLE_PASS_TIERS,
+  CHAPTERS,
+  CHESTS,
+  FEATURED_UGC_MAPS,
+  GARAGE_MODULES,
+  GARAGE_PRESETS,
+  getStageById,
+  SKINS,
+} from '../data/catalog';
+import {
+  BattleHudSnapshot,
+  BattleResult,
+  BossBlueprint,
+  ChestTier,
+  RogueOffer,
+  SkinId,
+  StageDef,
+  UGCMapData,
+  UGCTileID,
+} from '../data/types';
+import {
+  canPlaceGarageModule,
+  evaluateGarageBuild,
+  GARAGE_GRID_SIZE,
+  saveManager,
+} from '../systems/SaveManager';
+import { UGC_THEMES, UGCWorkshopSerializer } from '../systems/UGCSerializer';
+import { platformBridge, VoluntaryAdPlacement } from '../systems/PlatformBridge';
+import { audioManager } from '../audio/AudioManager';
+import { GarageTurntable } from '../engine/GarageTurntable';
+import { BattleEngine } from '../engine/BattleEngine';
+
+type ScreenId =
+  | 'home'
+  | 'campaign'
+  | 'garage'
+  | 'skins'
+  | 'chests'
+  | 'ugc'
+  | 'codex'
+  | 'battle';
+
+const UGC_BRUSHES: Array<{ id: UGCTileID; icon: string; name: string; color: string }> = [
+  { id: UGCTileID.EMPTY, icon: '·', name: '空地', color: '#1e293b' },
+  { id: UGCTileID.LOW_BRICK_WALL, icon: '🧱', name: '可毁矮墙', color: '#dc2626' },
+  { id: UGCTileID.INDESTRUCT_ARMOR, icon: '🛡️', name: '黑铁装甲', color: '#475569' },
+  { id: UGCTileID.WATCHTOWER, icon: '🗼', name: '能量瞭望塔', color: '#2563eb' },
+  { id: UGCTileID.SPRING_PAD, icon: '🌀', name: '弹簧跳板', color: '#eab308' },
+  { id: UGCTileID.EXPLOSIVE_BARREL, icon: '🛢️', name: '连锁红油桶', color: '#f97316' },
+  { id: UGCTileID.LAVA_OR_TELEPORT, icon: '⚡', name: '岩浆/传送垫', color: '#9333ea' },
+  { id: UGCTileID.BASE_CORE, icon: '💎', name: '基地核心', color: '#06b6d4' },
+  { id: UGCTileID.HERO_SPAWN, icon: '🚀', name: '主角出生点', color: '#16a34a' },
+  { id: UGCTileID.ENEMY_SPAWN, icon: '👾', name: '敌军刷怪点', color: '#991b1b' },
+];
+
+export class GameApp {
+  private _viewportRoot: HTMLElement;
+  private _damageLayer: HTMLElement;
+  private _vignetteEl: HTMLElement;
+  private _uiRoot: HTMLElement;
+  private _toastStack: HTMLElement;
+
+  private _screen: ScreenId = 'home';
+  private _selectedChapter = 0;
+  private _selectedGarageModuleId = 'armor_plate_h';
+  private _previewSkinId: SkinId = saveManager.profile.equippedSkin;
+  private _ugcMap: UGCMapData = UGCWorkshopSerializer.createBlankMap(0, 4);
+  private _ugcBrush: UGCTileID = UGCTileID.LOW_BRICK_WALL;
+  private _ugcName = '我的积木要塞';
+
+  private _turntable: GarageTurntable | null = null;
+  private _battle: BattleEngine | null = null;
+  private _currentStage: StageDef | null = null;
+  private _currentStageIsUgc = false;
+
+  // Battle overlay dynamic refs
+  private _hudRoot: HTMLElement | null = null;
+  private _modalRoot: HTMLElement | null = null;
+  private _bossCutinRoot: HTMLElement | null = null;
+  private _lastBattleResult: BattleResult | null = null;
+  private _doubledClaimed = false;
+  private _rerollUsedThisLevel = false;
+  private _settingsOpen = false;
+
+  constructor() {
+    this._viewportRoot = document.getElementById('viewport-root')!;
+    this._damageLayer = document.getElementById('damage-layer')!;
+    this._vignetteEl = document.getElementById('vignette-overlay')!;
+    this._uiRoot = document.getElementById('ui-root')!;
+
+    this._toastStack = document.createElement('div');
+    this._toastStack.className = 'toast-stack';
+    document.body.appendChild(this._toastStack);
+
+    // Sync audio volumes from save
+    audioManager.setVolumes(
+      saveManager.profile.settings.bgmVolume,
+      saveManager.profile.settings.sfxVolume
+    );
+
+    // Unlock audio on first user gesture
+    const unlockOnce = () => {
+      audioManager.unlock();
+      window.removeEventListener('pointerdown', unlockOnce);
+      window.removeEventListener('keydown', unlockOnce);
+    };
+    window.addEventListener('pointerdown', unlockOnce);
+    window.addEventListener('keydown', unlockOnce);
+
+    this._installMenuPlaytestHook();
+    this.navigate('home');
+  }
+
+  public showToast(msg: string, tone: 'gold' | 'cyan' | 'red' | 'green' = 'cyan'): void {
+    const el = document.createElement('div');
+    el.className = `toast-item ${tone}`;
+    el.textContent = msg;
+    this._toastStack.appendChild(el);
+    setTimeout(() => el.remove(), 2900);
+  }
+
+  public navigate(screen: ScreenId): void {
+    this._cleanupViews();
+    this._screen = screen;
+
+    if (screen !== 'battle') {
+      platformBridge.notifyGameplayStop();
+      audioManager.playBgm('lobby');
+    }
+
+    switch (screen) {
+      case 'home':
+        this._renderHome();
+        break;
+      case 'campaign':
+        this._renderCampaign();
+        break;
+      case 'garage':
+        this._renderGarage();
+        break;
+      case 'skins':
+        this._renderSkins();
+        break;
+      case 'chests':
+        this._renderChestsAndPass();
+        break;
+      case 'ugc':
+        this._renderUgcWorkshop();
+        break;
+      case 'codex':
+        this._renderCodex();
+        break;
+      case 'battle':
+        break;
+    }
+  }
+
+  private _cleanupViews(): void {
+    if (this._turntable) {
+      this._turntable.dispose();
+      this._turntable = null;
+    }
+    if (this._battle) {
+      this._battle.dispose();
+      this._battle = null;
+    }
+    this._hudRoot = null;
+    this._modalRoot = null;
+    this._bossCutinRoot = null;
+    this._viewportRoot.innerHTML = '';
+    this._uiRoot.innerHTML = '';
+  }
+
+  private _renderTopBar(showBack = false, pageTitle = ''): string {
+    const p = saveManager.profile;
+    const totalStars = saveManager.getTotalStars();
+    const maxStars = ALL_STAGES.length * 3;
+    return `
+      <header class="top-nav">
+        <div style="display:flex;align-items:center;gap:12px;">
+          ${
+            showBack
+              ? `<button class="brick-btn slate sm" data-action="go-home">← 返回大厅</button>`
+              : ''
+          }
+          <div class="brand-pill" data-action="go-home">
+            <img src="./assets/ui/app_icon_1.webp" alt="积木小队" />
+            <div>
+              <div class="brand-title">${pageTitle || '积木小队'}</div>
+              <div class="brand-sub">BLOCK SQUAD · 3D 积木闯关精品版</div>
+            </div>
+          </div>
+        </div>
+        <div class="currency-bar">
+          <div class="curr-chip star">★ ${totalStars} / ${maxStars}</div>
+          <div class="curr-chip gold">🧱 ${p.coins.toLocaleString()}</div>
+          <div class="curr-chip cyan">💎 ${p.crystals.toLocaleString()}</div>
+          <button class="brick-btn slate sm" data-action="toggle-settings">⚙️ 设置</button>
+        </div>
+      </header>
+    `;
+  }
+
+  // =========================================================================
+  // 1. HOME LOBBY
+  // =========================================================================
+  private _renderHome(): void {
+    const p = saveManager.profile;
+    const stats = evaluateGarageBuild(p.garageLayout);
+    const skin = SKINS[p.equippedSkin];
+    const totalChests = Object.values(p.chestInventory).reduce((a, b) => a + b, 0);
+    const claimablePass = BATTLE_PASS_TIERS.filter(
+      (t) => p.battlePassXP >= t.xpRequired && !p.claimedPassLevels.includes(t.level)
+    ).length;
+
+    // Pick next recommended stage to jump right into!
+    const nextStage =
+      ALL_STAGES.find((s) => saveManager.isStageUnlocked(s.id) && !(p.stageRecords[s.id]?.clears > 0)) ||
+      ALL_STAGES[0];
+
+    this._uiRoot.innerHTML = `
+      <div class="shell-screen">
+        <div class="shell-backdrop" style="background-image:url('./assets/ui/garage_backdrop.webp')"></div>
+        ${this._renderTopBar(false)}
+        <div class="screen-body">
+          <div class="home-grid">
+            <!-- Left: Official Cover & Combat Telemetry -->
+            <div class="glass-panel" style="padding:16px;display:flex;flex-direction:column;justify-content:space-between;">
+              <div>
+                <div class="home-hero-banner">
+                  <img src="./assets/cover_hero.jpg" alt="积木小队实机" />
+                  <div class="home-hero-badge">🔥 6大章节 · 18关多部位Boss战</div>
+                </div>
+                <div class="feature-pills">
+                  <span class="feature-pill">5×5 自由拼装</span>
+                  <span class="feature-pill">0.25s 黄金弹反</span>
+                  <span class="feature-pill">300 颗粒磁吸</span>
+                  <span class="feature-pill">双人磁吸合体</span>
+                  <span class="feature-pill">零逼氪公平口碑</span>
+                </div>
+                <div style="font-size:12px;color:#cbd5e1;line-height:1.6;margin-bottom:10px;">
+                  <div>当前战车涂装：<strong style="color:#fde047;">${skin.name}</strong></div>
+                  <div>车库核载：<strong style="color:#67e8f9;">${stats.totalEP} / ${stats.maxEP} EP</strong> · 移速 <strong>${stats.moveSpeed.toFixed(1)} m/s</strong></div>
+                  <div>累计战绩：击毁 <strong>${p.totalKills}</strong> 辆 · 完美弹反 <strong>${p.totalParries}</strong> 次</div>
+                </div>
+              </div>
+              <div>
+                <div style="font-size:12px;font-weight:800;color:#93c5fd;margin-bottom:4px;">作战编队模式</div>
+                <div class="mode-switch">
+                  <button class="mode-chip ${p.coopMode === 'solo' ? 'active' : ''}" data-coop="solo">单人突击</button>
+                  <button class="mode-chip ${p.coopMode === 'ai_wingman' ? 'active' : ''}" data-coop="ai_wingman">AI合体僚机</button>
+                  <button class="mode-chip ${p.coopMode === 'local_2p' ? 'active' : ''}" data-coop="local_2p">双人同屏</button>
+                </div>
+                <button class="brick-btn yellow lg" style="width:100%;" data-action="quick-play" data-stage="${nextStage.id}">
+                  ▶ 立即出击 · ${nextStage.name}
+                </button>
+              </div>
+            </div>
+
+            <!-- Center: Live 3D Rotating Tank Turntable -->
+            <div class="glass-panel home-center">
+              <div style="display:flex;justify-content:space-between;width:100%;align-items:center;">
+                <span class="rarity-tag" style="background:rgba(250,204,21,0.2);color:#fde047;">3D 实时全息战车展台</span>
+                <button class="brick-btn sm" data-action="go-garage">🔧 改装 5×5 底盘</button>
+              </div>
+              <div class="turntable-mount" id="home-turntable"></div>
+              <div class="turntable-hint">🖱️ 左右拖拽 360° 欣赏当前 5×5 拼装与 PBR 材质涂装</div>
+            </div>
+
+            <!-- Right: Commercial System Navigation Deck -->
+            <div class="glass-panel" style="padding:16px;display:flex;flex-direction:column;justify-content:space-between;gap:12px;">
+              <div>
+                <button class="brick-btn lg" style="width:100%;margin-bottom:12px;" data-action="go-campaign">
+                  🗺️ 六大章节闯关战役
+                </button>
+                <div class="nav-deck">
+                  <button class="nav-tile" data-action="go-garage">
+                    <span class="nt-title">🔧 积木车库</span>
+                    <span class="nt-sub">5×5网格 · 100EP</span>
+                  </button>
+                  <button class="nav-tile" data-action="go-skins">
+                    <span class="nt-title">🎨 涂装商店</span>
+                    <span class="nt-sub">零数值PBR材质</span>
+                  </button>
+                  <button class="nav-tile" data-action="go-chests">
+                    <span class="nt-title">🎁 宝箱与通行证</span>
+                    <span class="nt-sub">4阶积木箱 · 奖励</span>
+                    ${totalChests + claimablePass > 0 ? `<span class="red-dot">${totalChests + claimablePass}</span>` : ''}
+                  </button>
+                  <button class="nav-tile" data-action="go-ugc">
+                    <span class="nt-title">🧩 积木工坊</span>
+                    <span class="nt-sub">16×16地图分享码</span>
+                  </button>
+                  <button class="nav-tile" style="grid-column:span 2;" data-action="go-codex">
+                    <span class="nt-title">📖 商业视觉图鉴 & 双人合体画廊</span>
+                    <span class="nt-sub">浏览 T1-T4 进化树、3D绑骨蓝图、PV 分镜与资料片原画</span>
+                  </button>
+                </div>
+              </div>
+              <div style="border-radius:12px;overflow:hidden;border:1.5px solid rgba(250,204,21,0.35);">
+                <img src="./assets/ui/coop_banner.webp" alt="双人合体" style="width:100%;height:110px;object-fit:cover;display:block;" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const mount = document.getElementById('home-turntable');
+    if (mount) {
+      this._turntable = new GarageTurntable(mount);
+      this._turntable.updateTank(skin, p.garageLayout, false);
+    }
+
+    this._bindCommonNav();
+    this._uiRoot.querySelectorAll<HTMLElement>('[data-coop]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        audioManager.playUiClick();
+        const mode = btn.dataset.coop as 'solo' | 'ai_wingman' | 'local_2p';
+        saveManager.profile.coopMode = mode;
+        saveManager.save();
+        this.showToast(
+          mode === 'solo'
+            ? '已切换：单人突击模式'
+            : mode === 'ai_wingman'
+            ? '已切换：AI 智能僚机（攒满协同自动/按E磁吸合体！）'
+            : '已切换：双人同屏（1P WASD+空格，2P 方向键）',
+          'gold'
+        );
+        this._renderHome();
+      });
+    });
+    this._uiRoot.querySelector('[data-action="quick-play"]')?.addEventListener('click', (e) => {
+      const id = (e.currentTarget as HTMLElement).dataset.stage!;
+      const st = getStageById(id);
+      if (st) this.launchStage(st, false);
+    });
+  }
+
+  // =========================================================================
+  // 2. CAMPAIGN 6 CHAPTERS × 18 STAGES
+  // =========================================================================
+  private _renderCampaign(): void {
+    const ch = CHAPTERS[this._selectedChapter] || CHAPTERS[0];
+    const chUnlocked = saveManager.isChapterUnlocked(ch.index);
+    const totalStars = saveManager.getTotalStars();
+
+    this._uiRoot.innerHTML = `
+      <div class="shell-screen">
+        <div class="shell-backdrop" style="background-image:url('${ch.banner}')"></div>
+        ${this._renderTopBar(true, '六大章节 · 闯关战役')}
+        <div class="screen-body">
+          <div class="campaign-layout">
+            <div class="chapter-list">
+              ${CHAPTERS.map((c) => {
+                const unlocked = saveManager.isChapterUnlocked(c.index);
+                const cStars = c.stages.reduce(
+                  (sum, s) => sum + (saveManager.profile.stageRecords[s.id]?.stars || 0),
+                  0
+                );
+                return `
+                  <div class="chapter-card ${c.index === ch.index ? 'selected' : ''} ${!unlocked ? 'locked' : ''}" data-ch="${c.index}">
+                    <img src="${c.banner}" alt="${c.name}" />
+                    <div>
+                      <div style="display:flex;align-items:center;gap:6px;">
+                        <span class="rarity-tag" style="background:${c.accentColor}33;color:#fff;">${c.code}</span>
+                        <strong style="font-size:15px;">${c.name}</strong>
+                      </div>
+                      <div style="font-size:11px;color:#94a3b8;margin-top:3px;">${c.modeLabel}</div>
+                      <div style="font-size:12px;margin-top:4px;font-weight:800;color:${unlocked ? '#fde047' : '#94a3b8'};">
+                        ${unlocked ? `★ ${cStars} / 9` : `🔒 需累计 ${c.unlockStarsRequired}★ (当前 ${totalStars}★)`}
+                      </div>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+
+            <div class="glass-panel stage-detail-pane">
+              <div class="chapter-hero-header">
+                <img class="ch-diorama" src="${ch.banner}" alt="${ch.name}" />
+                <div>
+                  <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
+                    <span class="rarity-tag" style="background:${ch.accentColor};color:#fff;">${ch.code} · ${ch.modeLabel}</span>
+                    ${!chUnlocked ? `<span class="rarity-tag" style="background:#ef4444;color:#fff;">需 ${ch.unlockStarsRequired}★ 解锁</span>` : ''}
+                  </div>
+                  <h2 style="font-size:24px;font-weight:900;margin-bottom:6px;">${ch.name}</h2>
+                  <p style="font-size:13px;color:#cbd5e1;margin-bottom:8px;">${ch.subtitle}</p>
+                  <div style="font-size:12px;color:#7dd3fc;">⚙️ 场景机关：${ch.hazardSummary}</div>
+                  <div style="font-size:12px;color:#fca5a5;margin-top:4px;">👾 关底巨型 Boss：${ch.bossName}</div>
+                </div>
+                <div style="text-align:center;">
+                  <img class="ch-boss-thumb" src="${ch.bossPortrait}" alt="${ch.bossName}" />
+                  <div style="font-size:11px;font-weight:800;color:#fca5a5;margin-top:4px;">多部位可拆解</div>
+                </div>
+              </div>
+
+              <div class="stages-grid">
+                ${ch.stages
+                  .map((st, idx) => {
+                    const rec = saveManager.profile.stageRecords[st.id];
+                    const stars = rec?.stars || 0;
+                    const unlocked = saveManager.isStageUnlocked(st.id);
+                    const isBoss = !!st.boss;
+                    return `
+                      <div class="stage-card ${isBoss ? 'boss-stage' : ''}">
+                        <div>
+                          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                            <span class="rarity-tag" style="background:${isBoss ? '#ef4444' : '#2563eb'};color:#fff;">
+                              ${isBoss ? '👾 关底 BOSS' : `第 ${idx + 1} 关`}
+                            </span>
+                            <div class="star-row">
+                              ${[1, 2, 3]
+                                .map((n) => `<span class="${stars >= n ? 'star-on' : 'star-off'}">★</span>`)
+                                .join('')}
+                            </div>
+                          </div>
+                          <h3 style="font-size:16px;font-weight:900;margin-bottom:4px;">${st.name}</h3>
+                          <p style="font-size:12px;color:#cbd5e1;line-height:1.45;margin-bottom:8px;">${st.subtitle}</p>
+                          <div style="font-size:11px;font-weight:800;color:#fde047;margin-bottom:4px;">三星高分条件：</div>
+                          <ul class="cond-list">
+                            ${st.starConditions.map((c) => `<li>✦ ${c.label}</li>`).join('')}
+                          </ul>
+                        </div>
+                        <div style="border-top:1px solid rgba(148,163,184,0.2);padding-top:10px;display:flex;flex-direction:column;gap:8px;">
+                          <div style="display:flex;justify-content:space-between;font-size:12px;color:#93c5fd;">
+                            <span>首通奖励：🧱${st.rewardCoins} 💎${st.rewardCrystals}</span>
+                            ${rec?.bestTimeSec ? `<span>最快 ${rec.bestTimeSec}s</span>` : ''}
+                          </div>
+                          <button
+                            class="brick-btn ${isBoss ? 'yellow' : ''}"
+                            style="width:100%;"
+                            data-launch-stage="${st.id}"
+                            ${!unlocked ? 'disabled' : ''}
+                          >
+                            ${unlocked ? (isBoss ? '⚔️ 挑战巨型 Boss' : '▶ 开始闯关') : '🔒 通关前置解锁'}
+                          </button>
+                        </div>
+                      </div>
+                    `;
+                  })
+                  .join('')}
+              </div>
+
+              ${
+                !chUnlocked
+                  ? `<div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-radius:12px;background:rgba(250,204,21,0.12);border:1px solid rgba(250,204,21,0.4);">
+                      <span style="font-size:13px;color:#fef08a;">提示：通关前一章节或累计获得 ${ch.unlockStarsRequired}★ 即可解锁本章！想先体验本章机关？</span>
+                      <button class="brick-btn yellow sm" data-preview-stage="${ch.stages[0].id}">⚡ 抢先体验本章第 1 关</button>
+                    </div>`
+                  : ''
+              }
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    this._bindCommonNav();
+    this._uiRoot.querySelectorAll<HTMLElement>('[data-ch]').forEach((el) => {
+      el.addEventListener('click', () => {
+        audioManager.playUiClick();
+        this._selectedChapter = Number(el.dataset.ch);
+        this._renderCampaign();
+      });
+    });
+    this._uiRoot.querySelectorAll<HTMLElement>('[data-launch-stage], [data-preview-stage]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.launchStage || btn.dataset.previewStage;
+        const st = id ? getStageById(id) : undefined;
+        if (st) this.launchStage(st, false);
+      });
+    });
+  }
+
+  // =========================================================================
+  // 3. 5×5 INTERACTIVE BRICK GARAGE
+  // =========================================================================
+  private _renderGarage(): void {
+    const p = saveManager.profile;
+    const stats = evaluateGarageBuild(p.garageLayout);
+    const skin = SKINS[p.equippedSkin];
+
+    // Map 5x5 cells -> placed module index
+    const cellOwner: Array<Array<number>> = Array.from({ length: GARAGE_GRID_SIZE }, () =>
+      Array(GARAGE_GRID_SIZE).fill(-1)
+    );
+    p.garageLayout.forEach((m, idx) => {
+      const def = GARAGE_MODULES[m.moduleId];
+      if (!def) return;
+      for (let x = m.gx; x < m.gx + def.gridW; x++) {
+        for (let z = m.gz; z < m.gz + def.gridH; z++) {
+          if (x >= 0 && x < GARAGE_GRID_SIZE && z >= 0 && z < GARAGE_GRID_SIZE) {
+            cellOwner[x][z] = idx;
+          }
+        }
+      }
+    });
+
+    this._uiRoot.innerHTML = `
+      <div class="shell-screen">
+        <div class="shell-backdrop" style="background-image:url('./assets/ui/garage_backdrop.webp')"></div>
+        ${this._renderTopBar(true, '5×5 自由拼装积木车库')}
+        <div class="screen-body">
+          <div class="garage-layout">
+            <!-- Left: Live 3D Turntable + Real-time Weight/Speed Physics Telemetry -->
+            <div class="glass-panel" style="padding:14px;display:flex;flex-direction:column;justify-content:space-between;">
+              <div class="turntable-mount" id="garage-turntable" style="min-height:230px;"></div>
+              <div style="margin-top:10px;">
+                <div class="stat-meter">
+                  <div class="stat-meter-head">
+                    <span>⚡ 能量核载 (EP)</span>
+                    <span style="color:${stats.totalEP > stats.maxEP ? '#ef4444' : '#fde047'};">${stats.totalEP} / ${stats.maxEP}</span>
+                  </div>
+                  <div class="stat-meter-track">
+                    <div class="stat-meter-fill" style="width:${Math.min(100, stats.totalEP)}%;background:linear-gradient(90deg,#facc15,#f97316);"></div>
+                  </div>
+                </div>
+                <div class="stat-meter">
+                  <div class="stat-meter-head">
+                    <span>🏎️ 推重比移速 (重 ${stats.totalWeight}t)</span>
+                    <span style="color:#4ade80;">${stats.moveSpeed.toFixed(2)} m/s</span>
+                  </div>
+                  <div class="stat-meter-track">
+                    <div class="stat-meter-fill" style="width:${((stats.moveSpeed - 4.5) / 5.5) * 100}%;"></div>
+                  </div>
+                </div>
+                <div class="stat-meter">
+                  <div class="stat-meter-head">
+                    <span>🛡️ 四向反应装甲 (前/左/右/后)</span>
+                    <span style="color:#38bdf8;">${stats.frontArmor}/${stats.leftArmor}/${stats.rightArmor}/${stats.rearArmor}</span>
+                  </div>
+                  <div class="stat-meter-track">
+                    <div class="stat-meter-fill" style="width:${Math.min(100, (stats.totalArmorHP / 320) * 100)}%;background:#38bdf8;"></div>
+                  </div>
+                </div>
+                <div style="font-size:12px;color:#cbd5e1;margin-bottom:10px;">
+                  攻击加成 <strong>+${stats.atkBonus}</strong> · 攻速 <strong>+${Math.round(stats.fireRateBonus * 100)}%</strong> · 磁吸 <strong>+${stats.magnetBonus.toFixed(1)}m</strong>
+                </div>
+                ${
+                  !stats.isValid
+                    ? `<div style="font-size:12px;color:#fca5a5;margin-bottom:8px;font-weight:800;">⚠️ 必须至少装配 1 个核心舱与 1 个主炮塔才能出击！</div>`
+                    : ''
+                }
+                <button class="brick-btn yellow" style="width:100%;" data-action="go-campaign" ${!stats.isValid ? 'disabled' : ''}>
+                  保存蓝图 · 前往闯关 ▶
+                </button>
+              </div>
+            </div>
+
+            <!-- Center: 5x5 Clickable Stud Grid -->
+            <div class="glass-panel garage-grid-wrap">
+              <div style="text-align:center;">
+                <h3 style="font-size:18px;font-weight:900;">5×5 积木凸点底盘网格</h3>
+                <p style="font-size:12px;color:#93c5fd;margin-top:2px;">点击空格磁吸安装选中零件 · 点击已有零件可拆卸</p>
+              </div>
+              <div style="font-size:11px;font-weight:900;color:#fde047;letter-spacing:3px;">▲ 车头正向 (前装甲承伤面) ▲</div>
+              <div class="stud-grid-5x5">
+                ${Array.from({ length: GARAGE_GRID_SIZE * GARAGE_GRID_SIZE }, (_, i) => {
+                  const gz = Math.floor(i / GARAGE_GRID_SIZE);
+                  const gx = i % GARAGE_GRID_SIZE;
+                  const ownerIdx = cellOwner[gx][gz];
+                  if (ownerIdx >= 0) {
+                    const placed = p.garageLayout[ownerIdx];
+                    const def = GARAGE_MODULES[placed.moduleId];
+                    const hex = '#' + def.color.toString(16).padStart(6, '0');
+                    const isOrigin = placed.gx === gx && placed.gz === gz;
+                    return `<div class="stud-cell occupied" data-gx="${gx}" data-gz="${gz}" data-owner="${ownerIdx}" style="background:${hex};" title="点击拆除 ${def.name}">${isOrigin ? def.name.slice(0, 4) : ''}</div>`;
+                  }
+                  return `<div class="stud-cell" data-gx="${gx}" data-gz="${gz}" data-owner="-1"></div>`;
+                }).join('')}
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;">
+                ${GARAGE_PRESETS.map(
+                  (pr, idx) =>
+                    `<button class="brick-btn slate sm" data-preset="${idx}">⚡ 预设：${pr.name}</button>`
+                ).join('')}
+                <button class="brick-btn red sm" data-action="clear-garage">🗑️ 清空底盘</button>
+              </div>
+            </div>
+
+            <!-- Right: Module Palette -->
+            <div class="glass-panel module-palette">
+              <div style="font-size:15px;font-weight:900;margin-bottom:4px;">积木模块零件库</div>
+              ${Object.values(GARAGE_MODULES)
+                .map((m) => {
+                  const hex = '#' + m.color.toString(16).padStart(6, '0');
+                  return `
+                    <div class="mod-item ${this._selectedGarageModuleId === m.id ? 'selected' : ''}" data-mod="${m.id}">
+                      <div style="display:flex;justify-content:space-between;align-items:center;">
+                        <strong style="font-size:13px;display:flex;align-items:center;gap:6px;">
+                          <span style="width:12px;height:12px;border-radius:3px;background:${hex};display:inline-block;"></span>
+                          ${m.name}
+                        </strong>
+                        <span class="rarity-tag">${m.gridW}×${m.gridH} · ${m.epCost} EP</span>
+                      </div>
+                      <div style="font-size:11px;color:#94a3b8;">${m.desc}</div>
+                    </div>
+                  `;
+                })
+                .join('')}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const mount = document.getElementById('garage-turntable');
+    if (mount) {
+      this._turntable = new GarageTurntable(mount);
+      this._turntable.updateTank(skin, p.garageLayout, false);
+    }
+
+    this._bindCommonNav();
+    this._uiRoot.querySelectorAll<HTMLElement>('[data-mod]').forEach((el) => {
+      el.addEventListener('click', () => {
+        audioManager.playUiClick();
+        this._selectedGarageModuleId = el.dataset.mod!;
+        this._renderGarage();
+      });
+    });
+    this._uiRoot.querySelectorAll<HTMLElement>('[data-preset]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const pr = GARAGE_PRESETS[Number(el.dataset.preset)];
+        if (!pr) return;
+        saveManager.profile.garageLayout = pr.layout.map((m) => ({ ...m }));
+        saveManager.save();
+        audioManager.playGarageSnap(false);
+        this.showToast(`已一键套用蓝图：${pr.name}`, 'gold');
+        this._renderGarage();
+      });
+    });
+    this._uiRoot.querySelector('[data-action="clear-garage"]')?.addEventListener('click', () => {
+      saveManager.profile.garageLayout = [];
+      saveManager.save();
+      audioManager.playGarageSnap(true);
+      this._renderGarage();
+    });
+    this._uiRoot.querySelectorAll<HTMLElement>('.stud-cell').forEach((cell) => {
+      cell.addEventListener('click', () => {
+        const owner = Number(cell.dataset.owner);
+        const gx = Number(cell.dataset.gx);
+        const gz = Number(cell.dataset.gz);
+        if (owner >= 0) {
+          saveManager.profile.garageLayout.splice(owner, 1);
+          saveManager.save();
+          audioManager.playGarageSnap(true);
+          this._renderGarage();
+          return;
+        }
+        const check = canPlaceGarageModule(
+          saveManager.profile.garageLayout,
+          this._selectedGarageModuleId,
+          gx,
+          gz
+        );
+        if (!check.ok) {
+          this.showToast(check.reason || '无法安装', 'red');
+          return;
+        }
+        saveManager.profile.garageLayout.push({
+          moduleId: this._selectedGarageModuleId,
+          gx,
+          gz,
+        });
+        saveManager.save();
+        audioManager.playGarageSnap(false);
+        this._renderGarage();
+        if (this._turntable) {
+          this._turntable.updateTank(SKINS[saveManager.profile.equippedSkin], saveManager.profile.garageLayout, true);
+        }
+      });
+    });
+  }
+
+  // =========================================================================
+  // 4. NON-P2W LEGENDARY PBR SKIN BOUTIQUE
+  // =========================================================================
+  private _renderSkins(): void {
+    const p = saveManager.profile;
+    const previewSkin = SKINS[this._previewSkinId] || SKINS.classic;
+
+    this._uiRoot.innerHTML = `
+      <div class="shell-screen">
+        <div class="shell-backdrop" style="background-image:url('./assets/ui/garage_backdrop.webp')"></div>
+        ${this._renderTopBar(true, '传说 PBR 材质涂装商店')}
+        <div class="screen-body">
+          <div style="display:grid;grid-template-columns:360px 1fr;gap:18px;height:100%;">
+            <div class="glass-panel" style="padding:16px;display:flex;flex-direction:column;justify-content:space-between;">
+              <div>
+                <div class="rarity-tag" style="background:rgba(34,197,94,0.22);color:#86efac;margin-bottom:8px;">✓ 零数值公平承诺 · 纯材质与击败特效外观</div>
+                <h2 style="font-size:22px;font-weight:900;">${previewSkin.name}</h2>
+                <p style="font-size:13px;color:#cbd5e1;margin-top:4px;">${previewSkin.tagline}</p>
+              </div>
+              <div class="turntable-mount" id="skin-turntable" style="min-height:260px;"></div>
+              <button class="brick-btn yellow lg" style="width:100%;" data-buy-skin="${previewSkin.id}">
+                ${
+                  p.equippedSkin === previewSkin.id
+                    ? '✓ 当前已装备'
+                    : p.unlockedSkins.includes(previewSkin.id)
+                    ? '立即装备此涂装'
+                    : `🧱 ${previewSkin.priceCoins} 解锁并装备`
+                }
+              </button>
+            </div>
+
+            <div class="glass-panel" style="padding:16px;overflow-y:auto;">
+              <div class="cards-grid-3">
+                ${Object.values(SKINS)
+                  .map((s) => {
+                    const owned = p.unlockedSkins.includes(s.id);
+                    const eq = p.equippedSkin === s.id;
+                    return `
+                      <div class="skin-card ${eq ? 'equipped' : ''}" data-preview-skin="${s.id}" style="cursor:pointer;">
+                        <img src="${s.preview}" alt="${s.name}" />
+                        <div style="display:flex;justify-content:space-between;align-items:center;">
+                          <strong style="font-size:15px;">${s.name}</strong>
+                          <span class="rarity-tag">${s.rarity}</span>
+                        </div>
+                        <div style="font-size:12px;color:#94a3b8;min-height:32px;">${s.tagline}</div>
+                        <button class="brick-btn sm ${eq ? 'green' : owned ? '' : 'yellow'}" data-buy-skin="${s.id}">
+                          ${eq ? '✓ 已装备' : owned ? '点击装备' : `🧱 ${s.priceCoins} 解锁`}
+                        </button>
+                      </div>
+                    `;
+                  })
+                  .join('')}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const mount = document.getElementById('skin-turntable');
+    if (mount) {
+      this._turntable = new GarageTurntable(mount);
+      this._turntable.updateTank(previewSkin, p.garageLayout, true);
+    }
+
+    this._bindCommonNav();
+    this._uiRoot.querySelectorAll<HTMLElement>('[data-preview-skin]').forEach((el) => {
+      el.addEventListener('click', () => {
+        audioManager.playUiClick();
+        this._previewSkinId = el.dataset.previewSkin as SkinId;
+        this._renderSkins();
+      });
+    });
+    this._uiRoot.querySelectorAll<HTMLElement>('[data-buy-skin]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const id = btn.dataset.buySkin as SkinId;
+        const res = saveManager.buyOrEquipSkin(id);
+        this.showToast(res.msg, res.ok ? 'gold' : 'red');
+        if (res.ok) audioManager.playFanfare('levelup');
+        this._previewSkinId = id;
+        this._renderSkins();
+      });
+    });
+  }
+
+  // =========================================================================
+  // 5. 4-TIER TREASURE CHESTS & SEASON BATTLE PASS
+  // =========================================================================
+  private _renderChestsAndPass(): void {
+    const p = saveManager.profile;
+    this._uiRoot.innerHTML = `
+      <div class="shell-screen">
+        <div class="shell-backdrop" style="background-image:url('./assets/ui/garage_backdrop.webp')"></div>
+        ${this._renderTopBar(true, '四阶积木宝箱 · 赛季通行证')}
+        <div class="screen-body" style="display:flex;flex-direction:column;gap:18px;">
+          <div class="glass-panel" style="padding:18px;">
+            <h2 style="font-size:20px;font-weight:900;margin-bottom:12px;">🎁 四阶积木补给宝箱（可开出传说涂装与海量积木币）</h2>
+            <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:14px;">
+              ${(Object.keys(CHESTS) as ChestTier[])
+                .map((tier) => {
+                  const c = CHESTS[tier];
+                  const owned = p.chestInventory[tier] || 0;
+                  return `
+                    <div class="chest-card" style="border-color:${c.color}88;">
+                      <img src="${c.image}" alt="${c.name}" />
+                      <div style="display:flex;justify-content:space-between;align-items:center;">
+                        <strong style="font-size:15px;">${c.name}</strong>
+                        <span class="rarity-tag" style="background:${c.color}33;color:#fff;">背包 ×${owned}</span>
+                      </div>
+                      <div style="font-size:12px;color:#cbd5e1;">
+                        🧱 ${c.minCoins}~${c.maxCoins} · 💎 ${c.minCrystals}~${c.maxCrystals} · 涂装概率 ${Math.round(c.skinDropChance * 100)}%
+                      </div>
+                      <button class="brick-btn ${owned > 0 ? 'yellow' : ''}" data-open-chest="${tier}">
+                        ${owned > 0 ? '✨ 免费开启背包宝箱' : `🧱 ${c.priceCoins} 兑换开启`}
+                      </button>
+                    </div>
+                  `;
+                })
+                .join('')}
+            </div>
+          </div>
+
+          <div class="glass-panel" style="padding:18px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+              <h2 style="font-size:20px;font-weight:900;">🏆 赛季积木通行证（当前经验：${p.battlePassXP} XP）</h2>
+              <span style="font-size:12px;color:#86efac;">闯关、拿三星、开宝箱均可自动累积通行证经验</span>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:10px;">
+              ${BATTLE_PASS_TIERS.map((t) => {
+                const reached = p.battlePassXP >= t.xpRequired;
+                const claimed = p.claimedPassLevels.includes(t.level);
+                return `
+                  <div style="padding:12px;border-radius:14px;background:rgba(15,23,42,0.85);border:1.5px solid ${claimed ? '#22c55e' : reached ? '#facc15' : 'rgba(148,163,184,0.22)'};display:flex;flex-direction:column;gap:6px;justify-content:space-between;">
+                    <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:900;">
+                      <span style="color:#fde047;">Lv.${t.level}</span>
+                      <span style="color:#94a3b8;">${t.xpRequired} XP</span>
+                    </div>
+                    <div style="font-size:13px;font-weight:800;">${t.freeLabel}</div>
+                    <button class="brick-btn sm ${claimed ? 'slate' : reached ? 'yellow' : 'slate'}" data-claim-bp="${t.level}" ${!reached || claimed ? 'disabled' : ''}>
+                      ${claimed ? '✓ 已领取' : reached ? '领取奖励' : '未解锁'}
+                    </button>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    this._bindCommonNav();
+    this._uiRoot.querySelectorAll<HTMLElement>('[data-open-chest]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tier = btn.dataset.openChest as ChestTier;
+        const owned = saveManager.profile.chestInventory[tier] || 0;
+        const res = saveManager.openChest(tier, owned <= 0);
+        if (!res.ok) {
+          this.showToast(res.msg || '无法开启', 'red');
+          return;
+        }
+        audioManager.playFanfare('chest');
+        this._showChestRewardPopup(tier, res.coins, res.crystals, res.skinUnlocked);
+      });
+    });
+    this._uiRoot.querySelectorAll<HTMLElement>('[data-claim-bp]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const lv = Number(btn.dataset.claimBp);
+        const res = saveManager.claimBattlePassTier(lv);
+        this.showToast(res.msg, res.ok ? 'gold' : 'red');
+        if (res.ok) audioManager.playFanfare('chest');
+        this._renderChestsAndPass();
+      });
+    });
+  }
+
+  private _showChestRewardPopup(
+    tier: ChestTier,
+    coins: number,
+    crystals: number,
+    skinUnlocked: SkinId | null
+  ): void {
+    const c = CHESTS[tier];
+    const modal = document.createElement('div');
+    modal.className = 'modal-backdrop';
+    modal.innerHTML = `
+      <div class="glass-panel" style="padding:28px;max-width:440px;width:92%;text-align:center;border-color:${c.color};">
+        <div class="rarity-tag" style="background:${c.color};color:#fff;margin-bottom:10px;">✨ 宝箱彩虹爆发 ✨</div>
+        <img src="${c.image}" alt="${c.name}" style="width:190px;height:160px;object-fit:contain;margin:6px auto;display:block;filter:drop-shadow(0 0 24px ${c.color});" />
+        <h2 style="font-size:24px;font-weight:900;margin:8px 0;">${c.name} 开启成功！</h2>
+        <div style="display:flex;justify-content:center;gap:14px;margin:14px 0;font-size:18px;font-weight:900;">
+          <span style="color:#fde047;">🧱 +${coins} 积木币</span>
+          <span style="color:#67e8f9;">💎 +${crystals} 水晶</span>
+        </div>
+        ${
+          skinUnlocked
+            ? `<div style="padding:10px;border-radius:12px;background:rgba(250,204,21,0.18);border:1.5px solid #facc15;margin-bottom:14px;">
+                <div style="font-size:12px;color:#fde047;font-weight:900;">🎉 欧皇降临！额外开出限定涂装：</div>
+                <strong style="font-size:16px;">${SKINS[skinUnlocked].name}</strong>
+              </div>`
+            : ''
+        }
+        <button class="brick-btn yellow lg" style="width:100%;" id="chest-ok-btn">收下奖励</button>
+      </div>
+    `;
+    document.body.appendChild(modal);
+    modal.querySelector('#chest-ok-btn')?.addEventListener('click', () => {
+      modal.remove();
+      this._renderChestsAndPass();
+    });
+  }
+
+  // =========================================================================
+  // 6. UGC BRICK WORKSHOP (16×16 MAP EDITOR + RLE/CRC-8 BSQ1- SHARE CODES)
+  // =========================================================================
+  private _renderUgcWorkshop(): void {
+    const shareCode = UGCWorkshopSerializer.encodeShareCode(this._ugcMap);
+    const themeLabels = ['玩具房', '荒漠峡谷', '熔岩熔炉', '星际甲板', '深海亚特兰蒂斯', '恐龙机甲'];
+
+    this._uiRoot.innerHTML = `
+      <div class="shell-screen">
+        <div class="shell-backdrop" style="background-image:url('./assets/chapters/ch1_toyroom.webp')"></div>
+        ${this._renderTopBar(true, '积木工坊 · UGC 关卡编辑器')}
+        <div class="screen-body">
+          <div class="ugc-layout">
+            <div class="glass-panel" style="padding:16px;display:flex;flex-direction:column;align-items:center;gap:12px;">
+              <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;">
+                ${UGC_BRUSHES.map(
+                  (b) => `
+                    <button class="brick-btn sm ${this._ugcBrush === b.id ? 'yellow' : 'slate'}" data-brush="${b.id}">
+                      ${b.icon} ${b.name}
+                    </button>
+                  `
+                ).join('')}
+              </div>
+              <div class="ugc-grid-16" id="ugc-grid">
+                ${Array.from({ length: 256 }, (_, idx) => {
+                  const tile = this._ugcMap.tiles[idx] as UGCTileID;
+                  const br = UGC_BRUSHES.find((b) => b.id === tile) || UGC_BRUSHES[0];
+                  return `<div class="ugc-cell" data-idx="${idx}" style="background:${br.color};">${tile === 0 ? '' : br.icon}</div>`;
+                }).join('')}
+              </div>
+              <div style="font-size:12px;color:#93c5fd;">点击或拖动网格像搭积木一样布置 16×16 关卡，支持 0 后端成本 RLE+CRC8 分享码！</div>
+            </div>
+
+            <div class="glass-panel" style="padding:16px;display:flex;flex-direction:column;gap:12px;">
+              <div>
+                <div style="font-size:12px;font-weight:800;color:#93c5fd;margin-bottom:6px;">选择地图主题</div>
+                <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;">
+                  ${themeLabels
+                    .map(
+                      (lb, idx) =>
+                        `<button class="mode-chip ${this._ugcMap.themeIndex === idx ? 'active' : ''}" data-ugc-theme="${idx}">${lb}</button>`
+                    )
+                    .join('')}
+                </div>
+              </div>
+              <div>
+                <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:800;margin-bottom:4px;">
+                  <span>敌军波次数量</span>
+                  <span style="color:#fde047;">${this._ugcMap.waveCount} 波</span>
+                </div>
+                <input type="range" min="1" max="8" value="${this._ugcMap.waveCount}" id="ugc-waves-slider" style="width:100%;" />
+              </div>
+              <button class="brick-btn yellow lg" style="width:100%;" id="ugc-play-btn">▶ 立即 3D 试玩此地图</button>
+
+              <div style="border-top:1px solid rgba(148,163,184,0.2);padding-top:10px;">
+                <div style="font-size:12px;font-weight:800;color:#fde047;margin-bottom:6px;">分享码 (BSQ1- RLE+CRC8)</div>
+                <input class="code-input" id="ugc-code-box" value="${shareCode}" />
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;">
+                  <button class="brick-btn sm" id="ugc-copy-btn">📋 复制分享码</button>
+                  <button class="brick-btn purple sm" id="ugc-import-btn">📥 导入解析码</button>
+                </div>
+              </div>
+
+              <div style="border-top:1px solid rgba(148,163,184,0.2);padding-top:10px;">
+                <div style="font-size:12px;font-weight:800;color:#86efac;margin-bottom:8px;">🌟 官方每周精选神图</div>
+                <div style="display:flex;flex-direction:column;gap:8px;">
+                  ${FEATURED_UGC_MAPS.map(
+                    (fm, idx) => `
+                      <div style="padding:9px 10px;border-radius:10px;background:rgba(15,23,42,0.8);border:1px solid rgba(148,163,184,0.25);display:flex;justify-content:space-between;align-items:center;">
+                        <div>
+                          <div style="font-size:13px;font-weight:800;">${fm.name}</div>
+                          <div style="font-size:11px;color:#94a3b8;">${fm.author} · ${fm.tag}</div>
+                        </div>
+                        <button class="brick-btn green sm" data-featured-ugc="${idx}">载入</button>
+                      </div>
+                    `
+                  ).join('')}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    this._bindCommonNav();
+    this._uiRoot.querySelectorAll<HTMLElement>('[data-brush]').forEach((b) => {
+      b.addEventListener('click', () => {
+        audioManager.playUiClick();
+        this._ugcBrush = Number(b.dataset.brush) as UGCTileID;
+        this._renderUgcWorkshop();
+      });
+    });
+    this._uiRoot.querySelectorAll<HTMLElement>('[data-ugc-theme]').forEach((b) => {
+      b.addEventListener('click', () => {
+        this._ugcMap.themeIndex = Number(b.dataset.ugcTheme) % UGC_THEMES.length;
+        this._renderUgcWorkshop();
+      });
+    });
+    const slider = document.getElementById('ugc-waves-slider') as HTMLInputElement | null;
+    slider?.addEventListener('input', () => {
+      this._ugcMap.waveCount = Number(slider.value);
+      this._renderUgcWorkshop();
+    });
+
+    // Paint drag on 16x16 grid
+    let painting = false;
+    const gridEl = document.getElementById('ugc-grid');
+    const paintCell = (cell: HTMLElement) => {
+      const idx = Number(cell.dataset.idx);
+      if (Number.isNaN(idx)) return;
+      this._ugcMap.tiles[idx] = this._ugcBrush;
+      const br = UGC_BRUSHES.find((b) => b.id === this._ugcBrush) || UGC_BRUSHES[0];
+      cell.style.background = br.color;
+      cell.textContent = this._ugcBrush === 0 ? '' : br.icon;
+      const codeBox = document.getElementById('ugc-code-box') as HTMLInputElement | null;
+      if (codeBox) codeBox.value = UGCWorkshopSerializer.encodeShareCode(this._ugcMap);
+    };
+    gridEl?.addEventListener('pointerdown', (e) => {
+      const cell = (e.target as HTMLElement).closest('.ugc-cell') as HTMLElement | null;
+      if (!cell) return;
+      painting = true;
+      audioManager.playGarageSnap(this._ugcBrush === 0);
+      paintCell(cell);
+    });
+    gridEl?.addEventListener('pointerover', (e) => {
+      if (!painting) return;
+      const cell = (e.target as HTMLElement).closest('.ugc-cell') as HTMLElement | null;
+      if (cell) paintCell(cell);
+    });
+    window.addEventListener('pointerup', () => (painting = false), { once: false });
+
+    document.getElementById('ugc-copy-btn')?.addEventListener('click', async () => {
+      const code = UGCWorkshopSerializer.encodeShareCode(this._ugcMap);
+      await platformBridge.copyText(code);
+      this.showToast('分享码已复制到剪贴板！可直接发给好友挑战', 'gold');
+    });
+    document.getElementById('ugc-import-btn')?.addEventListener('click', () => {
+      const box = document.getElementById('ugc-code-box') as HTMLInputElement | null;
+      const decoded = box ? UGCWorkshopSerializer.decodeShareCode(box.value) : null;
+      if (!decoded) {
+        this.showToast('分享码格式错误或 CRC-8 校验失败', 'red');
+        return;
+      }
+      this._ugcMap = decoded;
+      audioManager.playFanfare('levelup');
+      this.showToast('地图分享码导入成功！', 'green');
+      this._renderUgcWorkshop();
+    });
+    this._uiRoot.querySelectorAll<HTMLElement>('[data-featured-ugc]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const fm = FEATURED_UGC_MAPS[Number(btn.dataset.featuredUgc)];
+        const decoded = fm ? UGCWorkshopSerializer.decodeShareCode(fm.code) : null;
+        if (decoded) {
+          this._ugcMap = decoded;
+          this._ugcName = fm.name;
+          audioManager.playGarageSnap(false);
+          this.showToast(`已载入精选地图「${fm.name}」`, 'gold');
+          this._renderUgcWorkshop();
+        }
+      });
+    });
+    document.getElementById('ugc-play-btn')?.addEventListener('click', () => {
+      const stage = UGCWorkshopSerializer.ugcMapToStageDef(this._ugcMap, this._ugcName);
+      this.launchStage(stage, true);
+    });
+  }
+
+  // =========================================================================
+  // 7. STUDIO ART CODEX & REUSED CONTEXT SHOWCASE
+  // =========================================================================
+  private _renderCodex(): void {
+    const gallery = [
+      { title: '主角战车 T1→T4 四阶进化图鉴', img: './assets/skins/evolution_tree.webp', desc: '局内随等级与觉醒超武自动显现重装肩炮与黄金王冠形态。' },
+      { title: '双人联机·磁吸合体巨坦', img: './assets/ui/coop_banner.webp', desc: '攒满协同能量后 1P 蓝黄车与 2P 红白车金色电弧合体，18秒双炮齐射清屏。' },
+      { title: '3D 刚性绑骨与骨骼挂点蓝图', img: './assets/codex/rig_blueprint.webp', desc: '100% 刚性权重规范，完整覆盖双管主角车、指挥官小人与六足蜘蛛 Boss 骨架。' },
+      { title: '商业 VFX 物理崩解序列帧图集', img: './assets/vfx/vfx_atlas.webp', desc: '包含 4 阶段积木爆裂、六边盾黄金弹反冲击波、棱镜激光与磁吸龙卷风。' },
+      { title: '15 秒电影级宣传 PV 四格关键帧', img: './assets/codex/pv_storyboard.webp', desc: '磁吸秒拼 → 漂移开盾弹反 → 0.2× 子弹时间轰碎Boss → 登顶胜利。' },
+      { title: 'S1/S2《深海与机甲觉醒》6 镜 CG 分镜', img: './assets/codex/season_cg.webp', desc: '涵盖亚特兰蒂斯鱼雷战车与霸王龙机甲 Boss 终极对决关键帧。' },
+    ];
+
+    this._uiRoot.innerHTML = `
+      <div class="shell-screen">
+        <div class="shell-backdrop" style="background-image:url('./assets/cover_hero.jpg')"></div>
+        ${this._renderTopBar(true, '商业设计图鉴 · 原画档案馆')}
+        <div class="screen-body">
+          <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:16px;">
+            ${gallery
+              .map(
+                (g) => `
+                  <div class="glass-panel" style="padding:14px;display:flex;flex-direction:column;gap:8px;">
+                    <img src="${g.img}" alt="${g.title}" style="width:100%;height:200px;object-fit:cover;border-radius:12px;" />
+                    <strong style="font-size:16px;color:#fde047;">${g.title}</strong>
+                    <p style="font-size:12px;color:#cbd5e1;line-height:1.5;">${g.desc}</p>
+                  </div>
+                `
+              )
+              .join('')}
+          </div>
+        </div>
+      </div>
+    `;
+    this._bindCommonNav();
+  }
+
+  // =========================================================================
+  // 8. LAUNCH 3D BATTLE & COMMERCIAL HUD
+  // =========================================================================
+  public launchStage(stage: StageDef, isUgc: boolean): void {
+    audioManager.unlock();
+    this._cleanupViews();
+    this._screen = 'battle';
+    this._currentStage = stage;
+    this._currentStageIsUgc = isUgc;
+    this._lastBattleResult = null;
+    this._doubledClaimed = false;
+
+    const p = saveManager.profile;
+    const stats = evaluateGarageBuild(p.garageLayout);
+    const skin = SKINS[p.equippedSkin];
+    const isFirstClear = !isUgc && !(p.stageRecords[stage.id]?.clears > 0);
+
+    // Build Battle HUD container
+    this._hudRoot = document.createElement('div');
+    this._hudRoot.className = 'battle-hud';
+    this._uiRoot.appendChild(this._hudRoot);
+
+    this._modalRoot = document.createElement('div');
+    this._uiRoot.appendChild(this._modalRoot);
+
+    this._bossCutinRoot = document.createElement('div');
+    this._uiRoot.appendChild(this._bossCutinRoot);
+
+    this._renderBattleHudSkeleton(stage);
+
+    this._battle = new BattleEngine({
+      container: this._viewportRoot,
+      damageLayer: this._damageLayer,
+      vignetteEl: this._vignetteEl,
+      stage,
+      skin,
+      buildStats: stats,
+      garageLayout: p.garageLayout,
+      coopMode: p.coopMode,
+      autoFire: p.settings.autoFire,
+      highGraphics: p.settings.highGraphics,
+      screenShake: p.settings.screenShake,
+      isFirstClear,
+      isUgc,
+      callbacks: {
+        onHudUpdate: (snap) => this._updateBattleHud(snap),
+        onLevelUpOffer: (offers, lv) => {
+          platformBridge.notifyGameplayStop();
+          this._showRogueLevelUpModal(offers, lv);
+        },
+        onBossIntro: (boss) => this._showBossCutIn(boss),
+        onEvolutionAwakened: (title, desc, icon) => {
+          platformBridge.notifyHappytime();
+          this._showEvolutionBanner(title, desc, icon);
+        },
+        onToast: (msg, tone) => this.showToast(msg, tone),
+        onBattleEnd: (res) => {
+          platformBridge.notifyGameplayStop();
+          if (res.victory) platformBridge.notifyHappytime();
+          this._showBattleSettlement(res);
+        },
+      },
+    });
+    platformBridge.notifyGameplayStart();
+  }
+
+  private _renderBattleHudSkeleton(stage: StageDef): void {
+    if (!this._hudRoot) return;
+    const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+    this._hudRoot.innerHTML = `
+      <div class="hud-top">
+        <!-- Left: Hero HP / Armor / XP / Weapons -->
+        <div class="hud-card">
+          <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:900;margin-bottom:4px;">
+            <span id="hud-lv" style="color:#fde047;">Lv.1 积木战车</span>
+            <span id="hud-hp-txt">220 / 220</span>
+          </div>
+          <div class="seg-bar"><div class="seg-bar-fill hp" id="hud-hp-bar" style="width:100%"></div></div>
+          <div style="display:flex;align-items:center;gap:6px;margin-top:5px;" id="hud-armor-row">
+            <span style="font-size:10px;color:#7dd3fc;font-weight:800;">装甲</span>
+            <div class="seg-bar" style="flex:1;height:8px;"><div class="seg-bar-fill armor" id="hud-armor-bar" style="width:100%"></div></div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;margin-top:5px;">
+            <span style="font-size:10px;color:#fde047;font-weight:800;">经验</span>
+            <div class="seg-bar" style="flex:1;height:8px;"><div class="seg-bar-fill xp" id="hud-xp-bar" style="width:0%"></div></div>
+          </div>
+          <div class="weapon-dock" id="hud-weapons"></div>
+        </div>
+
+        <!-- Center: Wave, Base Core, Boss Multi-Part Bar -->
+        <div class="hud-center-col">
+          <div class="wave-pill">
+            <span style="color:#7dd3fc;">${stage.name}</span>
+            <span id="hud-wave">波次 1/${stage.waves.length}</span>
+            <span id="hud-time">00:00</span>
+            <span id="hud-combo" style="color:#fde047;">0 连击</span>
+          </div>
+          <div id="hud-base-wrap" class="hud-card" style="width:320px;display:${stage.hasBaseCore ? 'block' : 'none'};padding:7px 12px;">
+            <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:900;margin-bottom:3px;">
+              <span style="color:#67e8f9;">💎 基地核心耐久</span>
+              <span id="hud-base-txt">500 / 500</span>
+            </div>
+            <div class="seg-bar" style="height:10px;"><div class="seg-bar-fill base" id="hud-base-bar" style="width:100%"></div></div>
+          </div>
+          <div id="hud-boss-wrap" class="boss-bar-wrap" style="display:none;"></div>
+        </div>
+
+        <!-- Right: 3-Star Live Tracker & Controls -->
+        <div class="hud-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <span style="font-size:12px;font-weight:900;color:#fde047;">★ 三星实时进度</span>
+            <div style="display:flex;gap:5px;">
+              <button class="brick-btn slate sm" style="padding:4px 8px;font-size:11px;" id="hud-autofire-btn">
+                ${saveManager.profile.settings.autoFire ? '自动开火:开' : '自动开火:关'}
+              </button>
+              <button class="brick-btn slate sm" style="padding:4px 9px;font-size:11px;" id="hud-pause-btn">⏸</button>
+            </div>
+          </div>
+          <div id="hud-stars-live" style="display:flex;flex-direction:column;gap:3px;font-size:11px;"></div>
+          <div id="hud-stats-mini" style="margin-top:6px;padding-top:5px;border-top:1px solid rgba(148,163,184,0.2);font-size:11px;color:#93c5fd;display:flex;justify-content:space-between;"></div>
+        </div>
+      </div>
+
+      <div class="hud-bottom">
+        <div style="display:flex;align-items:flex-end;gap:12px;">
+          ${
+            isTouch
+              ? `<div class="vstick-zone hud-interactive" id="vstick-move"><div class="vstick-knob" id="vstick-move-knob"></div></div>`
+              : `<div class="hud-card" style="font-size:11px;color:#cbd5e1;line-height:1.5;">
+                  <div><strong>WASD</strong> 移动漂移 · <strong>鼠标</strong> 12°智能辅瞄</div>
+                  <div><strong>空格 / 右键</strong> 黄金0.25s六边盾弹反 · <strong>E</strong> 双人合体 · <strong>ESC</strong> 暂停</div>
+                </div>`
+          }
+        </div>
+        <div class="action-pad">
+          <button class="combine-btn" id="hud-combine-btn" style="display:${saveManager.profile.coopMode === 'solo' ? 'none' : 'flex'};">
+            <span style="font-size:16px;">⚡</span>
+            <span id="hud-combine-txt">0%</span>
+          </button>
+          <button class="parry-btn" id="hud-parry-btn">
+            <span style="font-size:20px;">🛡️</span>
+            <span id="hud-parry-txt">弹反盾</span>
+          </button>
+        </div>
+      </div>
+    `;
+
+    document.getElementById('hud-parry-btn')?.addEventListener('click', () => {
+      this._battle?.triggerHexShield();
+    });
+    document.getElementById('hud-combine-btn')?.addEventListener('click', () => {
+      this._battle?.triggerCoopCombine();
+    });
+    document.getElementById('hud-pause-btn')?.addEventListener('click', () => {
+      if (!this._battle) return;
+      this._battle.togglePause();
+      if (this._battle.paused) this._showPauseModal();
+    });
+    document.getElementById('hud-autofire-btn')?.addEventListener('click', (e) => {
+      const next = !saveManager.profile.settings.autoFire;
+      saveManager.profile.settings.autoFire = next;
+      saveManager.save();
+      this._battle?.setAutoFire(next);
+      (e.currentTarget as HTMLElement).textContent = next ? '自动开火:开' : '自动开火:关';
+    });
+
+    // Touch virtual joystick bindings
+    if (isTouch) {
+      const zone = document.getElementById('vstick-move');
+      const knob = document.getElementById('vstick-move-knob');
+      if (zone && knob) {
+        let activeId: number | null = null;
+        const maxR = 38;
+        zone.addEventListener('pointerdown', (e) => {
+          activeId = e.pointerId;
+          zone.setPointerCapture(e.pointerId);
+        });
+        zone.addEventListener('pointermove', (e) => {
+          if (activeId !== e.pointerId) return;
+          const rect = zone.getBoundingClientRect();
+          const dx = e.clientX - (rect.left + rect.width / 2);
+          const dy = e.clientY - (rect.top + rect.height / 2);
+          const d = Math.hypot(dx, dy);
+          const cl = Math.min(maxR, d);
+          const nx = d > 1 ? (dx / d) * cl : 0;
+          const ny = d > 1 ? (dy / d) * cl : 0;
+          knob.style.transform = `translate(${nx}px, ${ny}px)`;
+          this._battle?.setTouchInput(nx / maxR, ny / maxR, 0, 0);
+        });
+        const release = (e: PointerEvent) => {
+          if (activeId !== e.pointerId) return;
+          activeId = null;
+          knob.style.transform = 'translate(0,0)';
+          this._battle?.setTouchInput(0, 0, 0, 0);
+        };
+        zone.addEventListener('pointerup', release);
+        zone.addEventListener('pointercancel', release);
+      }
+    }
+  }
+
+  private _updateBattleHud(snap: BattleHudSnapshot): void {
+    const byId = (id: string) => document.getElementById(id);
+    const lvEl = byId('hud-lv');
+    if (lvEl) lvEl.textContent = `Lv.${snap.level} 积木战车`;
+    const hpTxt = byId('hud-hp-txt');
+    if (hpTxt) hpTxt.textContent = `${snap.heroHp} / ${snap.heroMaxHp}`;
+    const hpBar = byId('hud-hp-bar');
+    if (hpBar) {
+      const pct = Math.max(0, Math.min(100, (snap.heroHp / snap.heroMaxHp) * 100));
+      hpBar.style.width = `${pct}%`;
+      hpBar.className = `seg-bar-fill ${pct < 28 ? 'hp-low' : 'hp'}`;
+    }
+
+    const armorRow = byId('hud-armor-row');
+    const armorBar = byId('hud-armor-bar');
+    if (armorRow && armorBar) {
+      armorRow.style.display = snap.heroArmorMax > 0 ? 'flex' : 'none';
+      armorBar.style.width = `${snap.heroArmorMax > 0 ? (snap.heroArmorTotal / snap.heroArmorMax) * 100 : 0}%`;
+    }
+
+    const xpBar = byId('hud-xp-bar');
+    if (xpBar) xpBar.style.width = `${Math.min(100, (snap.xp / Math.max(1, snap.xpNeeded)) * 100)}%`;
+
+    const wDock = byId('hud-weapons');
+    if (wDock) {
+      wDock.innerHTML = snap.weapons
+        .map(
+          (w) => `
+            <div class="weapon-slot ${w.evolved ? 'evolved' : ''}" title="${w.name} Lv.${w.level}">
+              <img src="${w.icon}" alt="${w.name}" />
+              <span>${w.evolved ? '★' : `L${w.level}`}</span>
+            </div>
+          `
+        )
+        .join('');
+    }
+
+    const waveEl = byId('hud-wave');
+    if (waveEl) waveEl.textContent = `波次 ${snap.wave}/${snap.maxWaves} · 敌 ${snap.enemiesRemaining}`;
+    const timeEl = byId('hud-time');
+    if (timeEl) {
+      const mm = String(Math.floor(snap.elapsedSec / 60)).padStart(2, '0');
+      const ss = String(snap.elapsedSec % 60).padStart(2, '0');
+      timeEl.textContent = `${mm}:${ss}`;
+    }
+    const comboEl = byId('hud-combo');
+    if (comboEl) comboEl.textContent = `${snap.combo} 连击 (+${Math.min(75, Math.round(snap.combo * 1.5))}%)`;
+
+    if (snap.hasBaseCore) {
+      const bt = byId('hud-base-txt');
+      const bb = byId('hud-base-bar');
+      if (bt) bt.textContent = `${snap.baseHp} / ${snap.baseMaxHp} (${Math.round((snap.baseHp / snap.baseMaxHp) * 100)}%)`;
+      if (bb) bb.style.width = `${Math.max(0, (snap.baseHp / snap.baseMaxHp) * 100)}%`;
+    }
+
+    // Multi-part Boss HUD
+    const bossWrap = byId('hud-boss-wrap');
+    if (bossWrap) {
+      if (snap.boss) {
+        const b = snap.boss;
+        bossWrap.style.display = 'block';
+        bossWrap.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+            <strong style="font-size:14px;color:#fca5a5;">
+              👾 ${b.name} ${b.paralyzed ? '⚡ 瘫痪(2.5×暴击!)' : b.shielded ? '🛡️ 护盾中(打炮塔!)' : b.phase === 2 ? '🔥 狂暴P2' : ''}
+            </strong>
+            <span style="font-size:12px;font-weight:900;">${b.hp} / ${b.maxHp}</span>
+          </div>
+          <div class="seg-bar" style="height:12px;">
+            <div class="seg-bar-fill boss" style="width:${Math.max(0, (b.hp / b.maxHp) * 100)}%"></div>
+          </div>
+          <div class="boss-parts-row">
+            ${b.parts
+              .map(
+                (pt) =>
+                  `<span class="boss-part-chip ${pt.destroyed ? 'broken' : ''}">${pt.name} ${pt.destroyed ? '已碎' : `${Math.ceil((pt.hp / pt.maxHp) * 100)}%`}</span>`
+              )
+              .join('')}
+          </div>
+        `;
+      } else {
+        bossWrap.style.display = 'none';
+      }
+    }
+
+    // 3-Star Live Checklist
+    const starsLive = byId('hud-stars-live');
+    if (starsLive) {
+      starsLive.innerHTML = snap.starLive
+        .map(
+          (s) =>
+            `<div style="color:${s.met ? '#86efac' : '#94a3b8'};">${s.met ? '★' : '☆'} ${s.label}</div>`
+        )
+        .join('');
+    }
+    const statsMini = byId('hud-stats-mini');
+    if (statsMini) {
+      statsMini.innerHTML = `<span>💥 击毁 ${snap.kills}</span><span>⚡ 弹反 ${snap.parries}</span><span>🧱 ${snap.bricksCollected}</span>`;
+    }
+
+    // Parry Button & Co-op Combine Button
+    const parryBtn = byId('hud-parry-btn');
+    const parryTxt = byId('hud-parry-txt');
+    if (parryBtn && parryTxt) {
+      parryBtn.classList.toggle('parry-gold', snap.shieldParryWindow);
+      parryTxt.textContent = snap.shieldParryWindow
+        ? '黄金弹反!'
+        : snap.shieldActive
+        ? '护盾展开'
+        : snap.shieldCooldownSec > 0
+        ? `${snap.shieldCooldownSec}s`
+        : '弹反盾';
+      (parryBtn as HTMLButtonElement).style.opacity =
+        snap.shieldCooldownSec > 0 && !snap.shieldActive ? '0.6' : '1';
+    }
+
+    const combBtn = byId('hud-combine-btn');
+    const combTxt = byId('hud-combine-txt');
+    if (combBtn && combTxt && snap.combinerState !== 'none') {
+      const ready = snap.synergyEnergy >= 100 && snap.combinerState === 'separated';
+      combBtn.classList.toggle('ready', ready);
+      combTxt.textContent =
+        snap.combinerState === 'combined'
+          ? `合体 ${snap.combinerRemainSec}s`
+          : ready
+          ? '按E合体!'
+          : `${snap.synergyEnergy}%`;
+    }
+  }
+
+  private _showBossCutIn(boss: BossBlueprint): void {
+    if (!this._bossCutinRoot) return;
+    this._bossCutinRoot.innerHTML = `
+      <div class="boss-cutin">
+        <img src="${boss.portrait}" alt="${boss.name}" />
+        <div>
+          <div style="font-size:12px;font-weight:900;color:#fde047;letter-spacing:1.5px;">⚠️ WARNING · 巨型可破坏积木 BOSS 降临</div>
+          <div style="font-size:22px;font-weight:900;color:#fff;margin:2px 0;">${boss.name}</div>
+          <div style="font-size:12px;color:#fecaca;">💡 战术提示：${boss.tacticHint}</div>
+        </div>
+      </div>
+    `;
+    setTimeout(() => {
+      if (this._bossCutinRoot) this._bossCutinRoot.innerHTML = '';
+    }, 3600);
+  }
+
+  private _showEvolutionBanner(title: string, desc: string, icon: string): void {
+    if (!this._bossCutinRoot) return;
+    this._bossCutinRoot.innerHTML = `
+      <div class="boss-cutin" style="background:linear-gradient(90deg, rgba(120,53,15,0.96), rgba(30,41,59,0.96));border-color:#fde047;">
+        <img src="${icon}" alt="${title}" style="object-fit:contain;background:#0f172a;" />
+        <div>
+          <div style="font-size:12px;font-weight:900;color:#fde047;letter-spacing:1.5px;">★ 觉醒超武合成成功 ★</div>
+          <div style="font-size:22px;font-weight:900;color:#fff;margin:2px 0;">${title}</div>
+          <div style="font-size:12px;color:#fef08a;">${desc}</div>
+        </div>
+      </div>
+    `;
+    setTimeout(() => {
+      if (this._bossCutinRoot) this._bossCutinRoot.innerHTML = '';
+    }, 3400);
+  }
+
+  private _showRogueLevelUpModal(offers: RogueOffer[], level: number): void {
+    if (!this._modalRoot) return;
+    this._rerollUsedThisLevel = false;
+    const renderCards = (curOffers: RogueOffer[]) => {
+      if (!this._modalRoot) return;
+      this._modalRoot.innerHTML = `
+        <div class="modal-backdrop">
+          <div class="glass-panel rogue-modal">
+            <div class="rarity-tag" style="background:rgba(250,204,21,0.22);color:#fde047;font-size:13px;">⬆️ 战车升级 · Lv.${level}</div>
+            <h2 style="font-size:24px;font-weight:900;margin-top:6px;">选择一项 3D 积木肉鸽强化</h2>
+            <div class="rogue-cards">
+              ${curOffers
+                .map(
+                  (o, idx) => `
+                    <div class="rogue-card ${o.kind === 'evolution' ? 'evo' : ''}" data-pick-offer="${idx}">
+                      ${o.tag ? `<span class="rarity-tag" style="background:${o.accent}33;color:#fff;">${o.tag}</span>` : ''}
+                      <img src="${o.icon}" alt="${o.name}" />
+                      <strong style="font-size:16px;color:${o.kind === 'evolution' ? '#fde047' : '#fff'};">${o.name}</strong>
+                      <div style="font-size:12px;color:#7dd3fc;font-weight:800;">${o.subtitle}</div>
+                      <p style="font-size:12px;color:#cbd5e1;line-height:1.45;">${o.desc}</p>
+                    </div>
+                  `
+                )
+                .join('')}
+            </div>
+            <div style="display:flex;justify-content:center;gap:12px;">
+              <button class="brick-btn purple sm" id="rogue-reroll-btn" ${this._rerollUsedThisLevel ? 'disabled' : ''}>
+                🎲 自愿刷新神技（免费 1 次）
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+      this._modalRoot.querySelectorAll<HTMLElement>('[data-pick-offer]').forEach((el) => {
+        el.addEventListener('click', () => {
+          const chosen = curOffers[Number(el.dataset.pickOffer)];
+          if (!chosen) return;
+          if (this._modalRoot) this._modalRoot.innerHTML = '';
+          platformBridge.notifyGameplayStart();
+          this._battle?.applyRogueOffer(chosen);
+        });
+      });
+      this._modalRoot.querySelector('#rogue-reroll-btn')?.addEventListener('click', async () => {
+        if (this._rerollUsedThisLevel || !this._battle) return;
+        const ok = await platformBridge.showVoluntaryReward(VoluntaryAdPlacement.REROLL_ROGUE_SKILL);
+        if (ok) {
+          this._rerollUsedThisLevel = true;
+          audioManager.playGarageSnap(false);
+          renderCards(this._battle.generateRogueOffers());
+        }
+      });
+    };
+    renderCards(offers);
+  }
+
+  private _showPauseModal(): void {
+    if (!this._modalRoot || !this._battle) return;
+    this._modalRoot.innerHTML = `
+      <div class="modal-backdrop">
+        <div class="glass-panel" style="padding:26px;width:min(380px,92vw);text-align:center;display:flex;flex-direction:column;gap:12px;">
+          <h2 style="font-size:22px;font-weight:900;">⏸ 战斗已暂停</h2>
+          <p style="font-size:13px;color:#cbd5e1;">当前关卡：${this._currentStage?.name || ''}</p>
+          <button class="brick-btn yellow lg" id="pause-resume">▶ 继续战斗</button>
+          <button class="brick-btn" id="pause-restart">🔄 重新挑战本关</button>
+          <button class="brick-btn slate" id="pause-exit">🗺️ 返回章节地图</button>
+        </div>
+      </div>
+    `;
+    this._modalRoot.querySelector('#pause-resume')?.addEventListener('click', () => {
+      if (this._modalRoot) this._modalRoot.innerHTML = '';
+      this._battle?.togglePause(false);
+    });
+    this._modalRoot.querySelector('#pause-restart')?.addEventListener('click', () => {
+      if (this._currentStage) this.launchStage(this._currentStage, this._currentStageIsUgc);
+    });
+    this._modalRoot.querySelector('#pause-exit')?.addEventListener('click', () => {
+      this.navigate('campaign');
+    });
+  }
+
+  private _showBattleSettlement(res: BattleResult): void {
+    this._lastBattleResult = res;
+    saveManager.recordBattleResult(res, false);
+    if (!this._modalRoot) return;
+
+    const currentIdx = ALL_STAGES.findIndex((s) => s.id === res.stageId);
+    const nextStage =
+      !res.isUgc && currentIdx >= 0 && currentIdx + 1 < ALL_STAGES.length
+        ? ALL_STAGES[currentIdx + 1]
+        : null;
+    const canRevive = !res.victory && this._battle?.getSnapshot().reviveAvailable;
+
+    this._modalRoot.innerHTML = `
+      <div class="modal-backdrop">
+        <div class="glass-panel" style="padding:26px;width:min(540px,94vw);text-align:center;">
+          <div style="font-size:13px;font-weight:900;color:${res.victory ? '#fde047' : '#fca5a5'};letter-spacing:2px;">
+            ${res.victory ? '🏆 STAGE CLEAR · 闯关大捷' : '💥 战车受损 · 可磁吸重组'}
+          </div>
+          <h2 style="font-size:28px;font-weight:900;margin:4px 0 8px;">${res.stageName}</h2>
+
+          ${
+            res.victory
+              ? `<div class="star-row" style="justify-content:center;font-size:34px;margin-bottom:10px;">
+                  ${[1, 2, 3].map((n) => `<span class="${res.starsEarned >= n ? 'star-on' : 'star-off'}">★</span>`).join('')}
+                </div>`
+              : ''
+          }
+
+          <div style="background:rgba(8,15,32,0.72);border-radius:14px;padding:12px;margin-bottom:14px;text-align:left;">
+            ${res.starResults
+              .map(
+                (sr) =>
+                  `<div style="font-size:13px;margin:4px 0;color:${sr.achieved ? '#86efac' : '#94a3b8'};">
+                    ${sr.achieved ? '★ [达成]' : '☆ [未达]'} ${sr.label}
+                  </div>`
+              )
+              .join('')}
+          </div>
+
+          <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:14px;font-size:12px;">
+            <div style="background:rgba(15,23,42,0.85);padding:8px;border-radius:10px;"><div>用时</div><strong style="font-size:15px;">${res.elapsedSec}s</strong></div>
+            <div style="background:rgba(15,23,42,0.85);padding:8px;border-radius:10px;"><div>击毁</div><strong style="font-size:15px;">${res.kills}</strong></div>
+            <div style="background:rgba(15,23,42,0.85);padding:8px;border-radius:10px;"><div>完美弹反</div><strong style="font-size:15px;color:#fde047;">${res.parries}</strong></div>
+            <div style="background:rgba(15,23,42,0.85);padding:8px;border-radius:10px;"><div>最高连击</div><strong style="font-size:15px;color:#67e8f9;">${res.maxCombo}</strong></div>
+          </div>
+
+          <div style="display:flex;align-items:center;justify-content:center;gap:16px;padding:10px;border-radius:12px;background:rgba(250,204,21,0.12);border:1px solid rgba(250,204,21,0.35);margin-bottom:16px;font-weight:900;">
+            <span style="color:#fde047;" id="settle-coins">🧱 +${res.coinsReward} 积木币</span>
+            ${res.crystalsReward > 0 ? `<span style="color:#67e8f9;">💎 +${res.crystalsReward} 水晶</span>` : ''}
+            ${res.chestEarned ? `<span style="color:#86efac;">🎁 +1 ${CHESTS[res.chestEarned].name}</span>` : ''}
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            ${
+              canRevive
+                ? `<button class="brick-btn green lg" id="settle-revive-btn">⚡ 原地磁吸满血重组复活（自愿福利·1次）</button>`
+                : ''
+            }
+            ${
+              res.victory && !this._doubledClaimed
+                ? `<button class="brick-btn purple" id="settle-double-btn">✨ 自愿双倍领取积木币 (+${res.coinsReward})</button>`
+                : ''
+            }
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+              <button class="brick-btn slate" id="settle-retry-btn">🔄 再玩一局</button>
+              ${
+                res.victory && nextStage && saveManager.isStageUnlocked(nextStage.id)
+                  ? `<button class="brick-btn yellow" id="settle-next-btn">▶ 下一关 ${nextStage.name}</button>`
+                  : `<button class="brick-btn" id="settle-map-btn">🗺️ 返回章节地图</button>`
+              }
+            </div>
+            <button class="brick-btn slate sm" id="settle-home-btn">🏠 返回积木大厅 / 开启宝箱</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    this._modalRoot.querySelector('#settle-revive-btn')?.addEventListener('click', async () => {
+      const ok = await platformBridge.showVoluntaryReward(VoluntaryAdPlacement.REVIVE_REBUILD);
+      if (ok && this._battle) {
+        if (this._modalRoot) this._modalRoot.innerHTML = '';
+        this._battle.reviveHeroRebuild();
+      }
+    });
+
+    this._modalRoot.querySelector('#settle-double-btn')?.addEventListener('click', async (e) => {
+      if (this._doubledClaimed || !this._lastBattleResult) return;
+      const ok = await platformBridge.showVoluntaryReward(VoluntaryAdPlacement.DOUBLE_BRICK_LOOT);
+      if (ok) {
+        this._doubledClaimed = true;
+        saveManager.grantDoubleBonus(this._lastBattleResult.coinsReward);
+        audioManager.playFanfare('chest');
+        const cEl = document.getElementById('settle-coins');
+        if (cEl) cEl.textContent = `🧱 +${this._lastBattleResult.coinsReward * 2} 积木币 (已翻倍!)`;
+        (e.currentTarget as HTMLButtonElement).disabled = true;
+        (e.currentTarget as HTMLButtonElement).textContent = '✓ 已领取双倍奖励';
+      }
+    });
+
+    this._modalRoot.querySelector('#settle-retry-btn')?.addEventListener('click', () => {
+      if (this._currentStage) this.launchStage(this._currentStage, this._currentStageIsUgc);
+    });
+    this._modalRoot.querySelector('#settle-next-btn')?.addEventListener('click', () => {
+      if (nextStage) this.launchStage(nextStage, false);
+    });
+    this._modalRoot.querySelector('#settle-map-btn')?.addEventListener('click', () => {
+      this.navigate('campaign');
+    });
+    this._modalRoot.querySelector('#settle-home-btn')?.addEventListener('click', () => {
+      this.navigate('home');
+    });
+  }
+
+  private _openSettingsModal(): void {
+    if (this._settingsOpen) return;
+    this._settingsOpen = true;
+    const s = saveManager.profile.settings;
+    const modal = document.createElement('div');
+    modal.className = 'modal-backdrop';
+    modal.innerHTML = `
+      <div class="glass-panel" style="padding:24px;width:min(420px,92vw);display:flex;flex-direction:column;gap:14px;">
+        <h2 style="font-size:20px;font-weight:900;">⚙️ 游戏与音画设置</h2>
+        <div>
+          <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px;"><span>🎵 背景音乐 (Lyria 3.5 BGM)</span><span id="set-bgm-v">${Math.round(s.bgmVolume * 100)}%</span></div>
+          <input type="range" min="0" max="100" value="${Math.round(s.bgmVolume * 100)}" id="set-bgm" style="width:100%;" />
+        </div>
+        <div>
+          <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px;"><span>🔊 ASMR 积木音效</span><span id="set-sfx-v">${Math.round(s.sfxVolume * 100)}%</span></div>
+          <input type="range" min="0" max="100" value="${Math.round(s.sfxVolume * 100)}" id="set-sfx" style="width:100%;" />
+        </div>
+        <label style="display:flex;justify-content:space-between;align-items:center;font-size:14px;cursor:pointer;">
+          <span>🎯 默认开启自动开火</span>
+          <input type="checkbox" id="set-auto" ${s.autoFire ? 'checked' : ''} />
+        </label>
+        <label style="display:flex;justify-content:space-between;align-items:center;font-size:14px;cursor:pointer;">
+          <span>💥 打击震屏与顿帧反馈</span>
+          <input type="checkbox" id="set-shake" ${s.screenShake ? 'checked' : ''} />
+        </label>
+        <label style="display:flex;justify-content:space-between;align-items:center;font-size:14px;cursor:pointer;">
+          <span>✨ 商业高清抗锯齿渲染</span>
+          <input type="checkbox" id="set-hq" ${s.highGraphics ? 'checked' : ''} />
+        </label>
+        <button class="brick-btn yellow" id="set-close">保存并关闭</button>
+      </div>
+    `;
+    document.body.appendChild(modal);
+
+    const bgmIn = modal.querySelector('#set-bgm') as HTMLInputElement;
+    const sfxIn = modal.querySelector('#set-sfx') as HTMLInputElement;
+    bgmIn.addEventListener('input', () => {
+      s.bgmVolume = Number(bgmIn.value) / 100;
+      modal.querySelector('#set-bgm-v')!.textContent = `${bgmIn.value}%`;
+      audioManager.setVolumes(s.bgmVolume, s.sfxVolume);
+    });
+    sfxIn.addEventListener('input', () => {
+      s.sfxVolume = Number(sfxIn.value) / 100;
+      modal.querySelector('#set-sfx-v')!.textContent = `${sfxIn.value}%`;
+      audioManager.setVolumes(s.bgmVolume, s.sfxVolume);
+    });
+    modal.querySelector('#set-close')?.addEventListener('click', () => {
+      s.autoFire = (modal.querySelector('#set-auto') as HTMLInputElement).checked;
+      s.screenShake = (modal.querySelector('#set-shake') as HTMLInputElement).checked;
+      s.highGraphics = (modal.querySelector('#set-hq') as HTMLInputElement).checked;
+      saveManager.save();
+      this._settingsOpen = false;
+      modal.remove();
+      this.showToast('设置已保存', 'green');
+    });
+  }
+
+  private _bindCommonNav(): void {
+    const bind = (action: string, fn: () => void) => {
+      this._uiRoot.querySelectorAll(`[data-action="${action}"]`).forEach((el) => {
+        el.addEventListener('click', () => {
+          audioManager.unlock();
+          audioManager.playUiClick();
+          fn();
+        });
+      });
+    };
+    bind('go-home', () => this.navigate('home'));
+    bind('go-campaign', () => this.navigate('campaign'));
+    bind('go-garage', () => this.navigate('garage'));
+    bind('go-skins', () => this.navigate('skins'));
+    bind('go-chests', () => this.navigate('chests'));
+    bind('go-ugc', () => this.navigate('ugc'));
+    bind('go-codex', () => this.navigate('codex'));
+    bind('toggle-settings', () => this._openSettingsModal());
+  }
+
+  private _installMenuPlaytestHook(): void {
+    (window as unknown as Record<string, unknown>).__OHMYGAME_APP__ = {
+      navigate: (s: ScreenId) => this.navigate(s),
+      launchStageById: (id: string) => {
+        const st = getStageById(id);
+        if (st) this.launchStage(st, false);
+      },
+      getScreen: () => this._screen,
+    };
+  }
+}

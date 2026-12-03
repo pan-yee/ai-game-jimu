@@ -1,0 +1,21 @@
+{
+  "metadata": {
+    "durationMs": 175334,
+    "sampleRate": 44100,
+    "channels": 2,
+    "codec": "mp3",
+    "providerRequestId": "v1_ChduaUlSYTlma01xcWw1Tm9Qell6WmdBVRIXbmlJUmE5ZmtNcXFsNU5vUHpZelpnQVU"
+  },
+  "request": {
+    "output": {
+      "format": "mp3"
+    },
+    "prompt": "Energetic arcade synth-house battle music, punchy drums, bouncy chiptune-inspired lead melody, driving bassline, exciting fast-paced action game soundtrack, 128 BPM, instrumental",
+    "kind": "music",
+    "model": {
+      "provider": "plugin.pan-yee.google-ai-studio.google-ai-studio",
+      "id": "lyria-3.5"
+    },
+    "instrumental": true
+  }
+}

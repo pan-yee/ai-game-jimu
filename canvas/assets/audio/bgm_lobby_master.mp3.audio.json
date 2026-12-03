@@ -1,0 +1,21 @@
+{
+  "metadata": {
+    "durationMs": 177998,
+    "sampleRate": 44100,
+    "channels": 2,
+    "codec": "mp3",
+    "providerRequestId": "v1_ChdjeUlSYThfTUZwLTR1TVlQcnBDYW9RVRIXY3lJUmE4X01GcC00dU1ZUHJwQ2FvUVU"
+  },
+  "request": {
+    "output": {
+      "format": "mp3"
+    },
+    "prompt": "Upbeat playful toy-box funk, crisp marimba, slap bass, bright brass stabs, tactile plastic percussion clicks, cheerful commercial mobile game lobby theme, clean studio mix, 112 BPM, instrumental",
+    "kind": "music",
+    "model": {
+      "provider": "plugin.pan-yee.google-ai-studio.google-ai-studio",
+      "id": "lyria-3.5"
+    },
+    "instrumental": true
+  }
+}

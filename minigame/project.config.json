@@ -1,0 +1,14 @@
+{
+  "description": "积木小队 Block Squad — 微信小游戏发布包",
+  "setting": {
+    "urlCheck": true,
+    "es6": true,
+    "enhance": true,
+    "postcss": true,
+    "minified": true
+  },
+  "compileType": "game",
+  "libVersion": "3.7.0",
+  "appid": "touristappid",
+  "projectname": "block-squad-jimu-wechat"
+}

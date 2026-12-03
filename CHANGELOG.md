@@ -1,0 +1,15 @@
+# Changelog
+
+## [1.0.0] - 2026-12-03
+
+### Added
+- **Core 3D ABS Brick Engine (`Three.js`)**: Glossy studded brick generator with 5 non-P2W PBR material shaders (`abs`, `crystal`, `gold`, `cyber`, `jelly`) and 2 seasonal chassis models (S1 Atlantis Hydro-Torpedo & S2 Dino Triceratops).
+- **6 Chapters × 18 Campaign Stages**: Toy Room Fortress, Desert Canyon Raid (moving toy train & 0.08s chain barrels), Volcanic Lava Reactor (conveyors & erupting vents), Starship Mothership Deck (quantum teleporters & laser gates), S1 Atlantis Deep-Sea, and S2 Ancient Dino-Mecha.
+- **6 Giant Multi-Part Destructible Bosses**: Independent 3D sub-assemblies with hit-flash, part-shatter debuffs (armor plow mitigation removal, mortar suppression, 3-leg 5s 2.5× weakpoint paralysis, 4-turret shield break).
+- **Golden 0.25s Hex Shield Perfect Parry**: 0.09s hitstop, 60% shield CD refund, 15 gold brick burst, crystal tuning fork audio (`C6+G6+C7`), and 100% armor-piercing golden counter-laser.
+- **300-Brick Zero-GC InstancedMesh Shatter & Bezier Magnet Tornado**: Parabolic bounce, 0.1s outward pushback anticipation, and quadratic Bezier tornado curve with +0.03 semitone ASMR pitch ramp.
+- **5×5 Stud Grid Brick Garage**: 100 EP budget, weight-to-speed & drift turn rate physics, live 3D holographic turntable, directional reactive armor plates, and 3 quick presets.
+- **6 Weapons + 6 Passives + 6 Awakened Evolution Superweapons** with 3D tactile skill shield cards.
+- **Co-op Magnetic Combiner Mode**: Solo, AI Wingman, and Local 2P same-keyboard play with 18s dual-turret mega-tank fusion.
+- **UGC Brick Workshop**: 16×16 tile editor, RLE + CRC-8 Base64URL (`BSQ1-...`) share codes, 3 official featured maps, and 1-click 3D play.
+- **Commercial Audio & Multi-Platform Release**: 3 original **Lyria 3.5** BGM tracks (runtime 42s -14 LUFS loops + archived lossless masters), **CrazyGames SDK v3** lifecycle & rewarded bridge, PWA/OpenGraph/Twitter SEO, and 6 one-click platform ZIPs (`<= 4.00 MB` mini-game budget verified).

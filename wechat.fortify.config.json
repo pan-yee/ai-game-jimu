@@ -1,0 +1,21 @@
+{
+  "watermark": {
+    "name": "积木小队代码水印",
+    "files": [
+      "game.js",
+      "PlatformManager.js"
+    ]
+  },
+  "obfuscation": {
+    "name": "积木小队核心代码混淆",
+    "tasks": [
+      {
+        "level": 2,
+        "files": [
+          "game.js",
+          "PlatformManager.js"
+        ]
+      }
+    ]
+  }
+}

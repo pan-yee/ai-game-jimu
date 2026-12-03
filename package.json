@@ -1,0 +1,32 @@
+{
+  "name": "block-squad-jimu",
+  "version": "1.0.0",
+  "private": true,
+  "description": "积木小队 (Block Squad) · 3D 物理崩解积木战车闯关肉鸽精品商业全平台版",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 5173",
+    "start": "vite preview --host 127.0.0.1 --port 4173",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 4173",
+    "typecheck": "tsc --noEmit",
+    "build:portal": "node scripts/build-portal.mjs",
+    "build:taptap": "node scripts/build-taptap.mjs",
+    "build:wechat": "node scripts/build-platform.mjs --target=wechat",
+    "build:douyin": "node scripts/build-platform.mjs --target=douyin",
+    "build:xiaohongshu": "node scripts/build-platform.mjs --target=xiaohongshu",
+    "build:all": "npm run build && npm run build:portal && npm run build:taptap && node scripts/build-platform.mjs --target=all",
+    "test": "node --test tests/*.test.mjs",
+    "fortify:wechat": "node scripts/fortify-wechat.mjs",
+    "upload:wechat": "node scripts/upload-wechat.mjs",
+    "upload:xiaohongshu": "node scripts/upload-xiaohongshu.mjs"
+  },
+  "dependencies": {
+    "three": "^0.172.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.172.0",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0"
+  }
+}
