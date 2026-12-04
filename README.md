@@ -1,6 +1,7 @@
 # 积木小队 · BLOCK SQUAD
 
-> **在线秒玩（三云容灾 · 即点即玩）**：
+> **在线秒玩（四端在线 · 即点即玩）**：
+> - **itch.io（已公开发布 · 浏览器直玩）**：https://pan-yee.itch.io/block-squad
 > - **GitHub Pages**：https://pan-yee.github.io/ai-game-jimu/
 > - **Netlify**：https://jimu-panyee.netlify.app/
 > - **Cloudflare Pages**：https://ai-game-jimu.pages.dev/

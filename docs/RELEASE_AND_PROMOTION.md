@@ -2,7 +2,7 @@
 
 > 参照《喵塔叠叠乐》多平台商业发布体系构建，完整集成 **OhMyGame Studio (`Lyria 3.5`)** 三首原创商业配乐、**Three.js 高光 ABS 凸点积木 3D 渲染**、**5×5 自由拼装车库**、**0.25s 黄金六边盾弹反**、**300 颗粒贝塞尔磁吸龙卷风**、**六大章节 18 关多部位可拆解 Boss**、**双人磁吸合体** 与 **积木工坊 UGC**。
 >
-> - **在线秒玩（三云容灾）**：**[GitHub Pages](https://pan-yee.github.io/ai-game-jimu/)** · **[Netlify](https://jimu-panyee.netlify.app/)** · **[Cloudflare Pages](https://ai-game-jimu.pages.dev/)**
+> - **在线秒玩（四端在线）**：**[itch.io](https://pan-yee.itch.io/block-squad)** · **[GitHub Pages](https://pan-yee.github.io/ai-game-jimu/)** · **[Netlify](https://jimu-panyee.netlify.app/)** · **[Cloudflare Pages](https://ai-game-jimu.pages.dev/)**
 > - **源码仓库与全端 Release 包**：**[GitHub Repository](https://github.com/pan-yee/ai-game-jimu)** · **[GitHub Release v1.0.0](https://github.com/pan-yee/ai-game-jimu/releases/tag/v1.0.0)**
 > - **配套宣发文档**：**[海内外一键推广文案包](SOCIAL_PROMO_KIT.md)** · **[版本日志](../CHANGELOG.md)**
 
@@ -19,8 +19,9 @@
 | **抖音小游戏** | `douyin-minigame/` (`douyin-minigame-1.0.0.zip`) | **3.77 MB / 4.00 MB** | **打包与 4MB 主包预算校验通过** | 字节开发者工具导入 `douyin-minigame/`，已集成 `tt` 激励广告与分享接口 |
 | **小红书小游戏** | `dist-platforms/xiaohongshu/` (`xiaohongshu-minigame-1.0.0.zip`) | **3.77 MB / 4.00 MB** | **打包与 4MB 主包预算校验通过** | 配置 `XHS_APPID` / `XHS_UPLOAD_TOKEN` 后执行 `npm run upload:xiaohongshu` |
 | **TapTap 小游戏** | `release/taptap-h5-1.0.0.zip` | **3.26 MB** | **标准 H5 ZIP 已生成（挂 GitHub Release）** | TapTap 开发者中心上传 `taptap-h5-1.0.0.zip`（横屏 `1280×720`） |
-| **itch.io / Game Jolt** | `release/block-squad-h5-1.0.0.zip` | **3.26 MB** | **零外链 H5 ZIP 与封面已就绪** | 上传 ZIP（勾选 `Play in browser`，Viewport `1280×720`）+ `release/promo/itch-cover.jpg` |
-| **CrazyGames / Poki** | `release/crazygames-h5-1.0.0.zip` | **3.26 MB** | **已注入 CrazyGames SDK v3 + 生命周期钩子** | 上传 `crazygames-h5-1.0.0.zip` + `release/promo/cg-*.jpg` 与 7 张实机截图 |
+| **itch.io** | `pan-yee/block-squad` (`block-squad-h5-1.0.0.zip`) | **3.26 MB** | **已公开发布（`PUBLISHED`）** | https://pan-yee.itch.io/block-squad （`1280×720` 横屏直玩 + 封面与 5 张实机图） |
+| **Game Jolt** | `block-squad-h5-1.0.0.zip` | **3.26 MB** | **待登录账号后上传** | 已定位至登录页，登录后上传 `block-squad-h5-1.0.0.zip` + `og-cover.jpg` |
+| **CrazyGames / Poki** | `release/crazygames-h5-1.0.0.zip` | **3.26 MB** | **CrazyGames 已建草稿至 Step 1 上传步** | 上传 `crazygames-h5-1.0.0.zip` + `release/promo/cg-*.jpg` 与 5 张实机截图 |
 
 ---
 
