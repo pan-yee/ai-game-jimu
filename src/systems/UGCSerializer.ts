@@ -96,6 +96,9 @@ export class UGCWorkshopSerializer {
     const theme = UGC_THEMES[map.themeIndex % UGC_THEMES.length];
     const props: ArenaPropSpec[] = [];
     let hasBaseCore = false;
+    let heroSpawn: { x: number; z: number } | undefined;
+    let coreSpawn: { x: number; z: number } | undefined;
+    const enemySpawns: Array<{ x: number; z: number }> = [];
     let teleporterCount = 0;
 
     for (let rz = 0; rz < 16; rz++) {
@@ -128,8 +131,15 @@ export class UGCWorkshopSerializer {
               props.push({ kind: 'lava_vent', x: wx, z: wz, phaseOffset: (cx + rz) * 0.4 });
             }
             break;
+          case UGCTileID.HERO_SPAWN:
+            if (!heroSpawn) heroSpawn = { x: wx, z: wz };
+            break;
+          case UGCTileID.ENEMY_SPAWN:
+            enemySpawns.push({ x: wx, z: wz });
+            break;
           case UGCTileID.BASE_CORE:
             hasBaseCore = true;
+            if (!coreSpawn) coreSpawn = { x: wx, z: wz };
             break;
           default:
             break;
@@ -137,9 +147,10 @@ export class UGCWorkshopSerializer {
       }
     }
 
-    const waves = Array.from({ length: Math.max(1, Math.min(10, map.waveCount)) }, (_, idx) => {
+    const totalWaves = Math.max(1, Math.min(15, map.waveCount));
+    const waves = Array.from({ length: totalWaves }, (_, idx) => {
       const w = idx + 1;
-      const isLast = w === map.waveCount;
+      const isLast = w === totalWaves;
       return {
         enemies: [
           { type: 'scout_red' as const, count: 3 + w },
@@ -147,12 +158,18 @@ export class UGCWorkshopSerializer {
           { type: 'heavy_orange' as const, count: w >= 2 ? Math.floor(w * 0.6) : 0 },
           { type: 'elite_gold' as const, count: isLast ? 2 : w % 2 === 0 ? 1 : 0 },
         ].filter((e) => e.count > 0),
-        spawnAirdrop: w === Math.ceil(map.waveCount / 2),
+        spawnAirdrop: w === Math.ceil(totalWaves / 2),
       };
     });
 
+    // Deterministic seed derived from map tiles + theme + waves
+    let seed = (map.themeIndex + 1) * 2654435761 + totalWaves * 1013904223;
+    for (let i = 0; i < map.tiles.length; i++) {
+      seed = (Math.imul(seed ^ map.tiles[i], 16777619) >>> 0);
+    }
+
     return {
-      id: `ugc_${Date.now()}`,
+      id: `ugc_${seed.toString(36)}`,
       chapterIndex: map.themeIndex,
       stageNumber: 1,
       name: title,
@@ -162,6 +179,10 @@ export class UGCWorkshopSerializer {
       recommendedPower: 100,
       hasBaseCore,
       arenaHalfSize: 16.5,
+      heroSpawn,
+      coreSpawn,
+      enemySpawns: enemySpawns.length > 0 ? enemySpawns : undefined,
+      seed,
       waves,
       props,
       starConditions: [

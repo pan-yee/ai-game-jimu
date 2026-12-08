@@ -42,6 +42,12 @@ export function createDefaultSave(): SaveProfile {
     totalParries: 0,
     totalBricksCollected: 0,
     savedUgcCodes: [],
+    crystalBoosts: {
+      atkLv: 0,
+      armorLv: 0,
+      greedLv: 0,
+    },
+    bestSeedScores: {},
     settings: {
       bgmVolume: 0.42,
       sfxVolume: 0.75,
@@ -177,6 +183,7 @@ export function canPlaceGarageModule(
 
 export class SaveManager {
   public profile: SaveProfile;
+  public lastSaveError: string | null = null;
 
   constructor() {
     this.profile = this._load();
@@ -185,32 +192,67 @@ export class SaveManager {
   private _load(): SaveProfile {
     const def = createDefaultSave();
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
       if (!raw) return def;
       const parsed = JSON.parse(raw) as Partial<SaveProfile>;
+      const numOr = (v: unknown, fb: number) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : fb);
+      const validSkins = Array.isArray(parsed.unlockedSkins)
+        ? (parsed.unlockedSkins.filter((s): s is SkinId => typeof s === 'string' && s in SKINS))
+        : [];
+      const unlockedSkins: SkinId[] = validSkins.length > 0 ? Array.from(new Set(validSkins)) : ['classic'];
+      const equippedSkin: SkinId =
+        typeof parsed.equippedSkin === 'string' && unlockedSkins.includes(parsed.equippedSkin as SkinId)
+          ? (parsed.equippedSkin as SkinId)
+          : unlockedSkins[0];
+
       return {
         ...def,
         ...parsed,
-        chestInventory: { ...def.chestInventory, ...(parsed.chestInventory || {}) },
+        coins: numOr(parsed.coins, def.coins),
+        crystals: numOr(parsed.crystals, def.crystals),
+        battlePassXP: numOr(parsed.battlePassXP, def.battlePassXP),
+        totalKills: numOr(parsed.totalKills, def.totalKills),
+        totalParries: numOr(parsed.totalParries, def.totalParries),
+        totalBricksCollected: numOr(parsed.totalBricksCollected, def.totalBricksCollected),
+        chestInventory: {
+          wood: numOr(parsed.chestInventory?.wood, def.chestInventory.wood),
+          blue: numOr(parsed.chestInventory?.blue, def.chestInventory.blue),
+          purple: numOr(parsed.chestInventory?.purple, def.chestInventory.purple),
+          gold: numOr(parsed.chestInventory?.gold, def.chestInventory.gold),
+        },
         settings: { ...def.settings, ...(parsed.settings || {}) },
-        stageRecords: parsed.stageRecords || {},
-        garageLayout: Array.isArray(parsed.garageLayout) && parsed.garageLayout.length > 0
-          ? parsed.garageLayout
-          : def.garageLayout,
-        unlockedSkins: Array.isArray(parsed.unlockedSkins) && parsed.unlockedSkins.length > 0
-          ? parsed.unlockedSkins
-          : ['classic'],
+        stageRecords: parsed.stageRecords && typeof parsed.stageRecords === 'object' ? parsed.stageRecords : {},
+        garageLayout:
+          Array.isArray(parsed.garageLayout) && parsed.garageLayout.length > 0
+            ? parsed.garageLayout.filter((m) => m && typeof m.moduleId === 'string' && m.moduleId in GARAGE_MODULES)
+            : def.garageLayout,
+        unlockedSkins,
+        equippedSkin,
+        claimedPassLevels: Array.isArray(parsed.claimedPassLevels) ? parsed.claimedPassLevels : [],
+        savedUgcCodes: Array.isArray(parsed.savedUgcCodes) ? parsed.savedUgcCodes.slice(0, 24) : [],
+        crystalBoosts: {
+          atkLv: Math.min(10, numOr(parsed.crystalBoosts?.atkLv, 0)),
+          armorLv: Math.min(10, numOr(parsed.crystalBoosts?.armorLv, 0)),
+          greedLv: Math.min(10, numOr(parsed.crystalBoosts?.greedLv, 0)),
+        },
+        bestSeedScores:
+          parsed.bestSeedScores && typeof parsed.bestSeedScores === 'object' ? parsed.bestSeedScores : {},
       };
     } catch {
       return def;
     }
   }
 
-  public save(): void {
+  public save(): boolean {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.profile));
-    } catch {
-      // Ignore storage quota errors in restricted sandboxes
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(this.profile));
+      }
+      this.lastSaveError = null;
+      return true;
+    } catch (err) {
+      this.lastSaveError = err instanceof Error ? err.message : '存档写入失败（浏览器存储空间已满或受限）';
+      return false;
     }
   }
 
@@ -221,13 +263,13 @@ export class SaveManager {
   public isChapterUnlocked(chapterIndex: number): boolean {
     const ch = CHAPTERS[chapterIndex];
     if (!ch) return false;
-    if (ch.unlockStarsRequired <= 0) return true;
+    if (chapterIndex === 0 || ch.unlockStarsRequired <= 0) return true;
+    // Sequential gate: previous chapter must be unlocked first
+    if (!this.isChapterUnlocked(chapterIndex - 1)) return false;
     if (this.getTotalStars() >= ch.unlockStarsRequired) return true;
     // Also unlock Ch.N if previous chapter's boss stage (stage 3) is cleared
-    if (chapterIndex > 0 && chapterIndex <= 3) {
-      const prevBoss = CHAPTERS[chapterIndex - 1]?.stages[2];
-      if (prevBoss && this.profile.stageRecords[prevBoss.id]?.clears > 0) return true;
-    }
+    const prevBoss = CHAPTERS[chapterIndex - 1]?.stages[2];
+    if (prevBoss && (this.profile.stageRecords[prevBoss.id]?.clears ?? 0) > 0) return true;
     return false;
   }
 
@@ -330,6 +372,50 @@ export class SaveManager {
     this.profile.battlePassXP += 35;
     this.save();
     return { ok: true, coins, crystals, skinUnlocked };
+  }
+
+  public buyCrystalBoost(kind: 'atkLv' | 'armorLv' | 'greedLv'): { ok: boolean; msg: string; cost: number } {
+    if (!this.profile.crystalBoosts) {
+      this.profile.crystalBoosts = { atkLv: 0, armorLv: 0, greedLv: 0 };
+    }
+    const lv = this.profile.crystalBoosts[kind] || 0;
+    if (lv >= 10) return { ok: false, msg: '该晶体核心已达满级 (Lv.10)', cost: 0 };
+    const cost = 15 + lv * 10;
+    if (this.profile.crystals < cost) {
+      return { ok: false, msg: `能量水晶不足（需要 ${cost} 💎）`, cost };
+    }
+    this.profile.crystals -= cost;
+    this.profile.crystalBoosts[kind] = lv + 1;
+    this.save();
+    const names = { atkLv: '晶体火控增幅', armorLv: '纳米护甲镀层', greedLv: '积木磁吸萃取' };
+    return { ok: true, msg: `${names[kind]} 升级至 Lv.${lv + 1}！`, cost };
+  }
+
+  public saveUgcDraft(name: string, code: string): void {
+    const cleanName = (name || '自制地图').trim().slice(0, 24);
+    const existingIdx = this.profile.savedUgcCodes.findIndex((x) => x.code === code);
+    if (existingIdx !== -1) {
+      this.profile.savedUgcCodes[existingIdx].name = cleanName;
+    } else {
+      this.profile.savedUgcCodes.unshift({ name: cleanName, code });
+      this.profile.savedUgcCodes = this.profile.savedUgcCodes.slice(0, 20);
+    }
+    this.save();
+  }
+
+  public deleteUgcDraft(idx: number): void {
+    if (idx < 0 || idx >= this.profile.savedUgcCodes.length) return;
+    this.profile.savedUgcCodes.splice(idx, 1);
+    this.save();
+  }
+
+  public recordSeedBest(seedKey: string, score: number, timeSec: number, stars: number): void {
+    if (!this.profile.bestSeedScores) this.profile.bestSeedScores = {};
+    const prev = this.profile.bestSeedScores[seedKey];
+    if (!prev || score > prev.score || (score === prev.score && timeSec < prev.timeSec)) {
+      this.profile.bestSeedScores[seedKey] = { score, timeSec, stars };
+      this.save();
+    }
   }
 
   public claimBattlePassTier(level: number): { ok: boolean; msg: string } {

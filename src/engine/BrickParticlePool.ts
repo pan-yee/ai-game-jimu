@@ -69,9 +69,11 @@ export class BrickParticlePool {
   private _ringGeo = new THREE.RingGeometry(0.65, 1.0, 24);
   private _decalGeo = new THREE.CircleGeometry(0.55, 14);
   private _activeCount = 0;
+  private _rng: () => number;
 
-  constructor(scene: THREE.Scene) {
+  constructor(scene: THREE.Scene, rng: () => number = Math.random) {
     this._scene = scene;
+    this._rng = rng;
     const brickGeo = new THREE.BoxGeometry(0.42, 0.24, 0.28);
     const studGeo = new THREE.CylinderGeometry(0.08, 0.08, 0.08, 7);
     studGeo.translate(0, 0.14, 0);
@@ -142,27 +144,27 @@ export class BrickParticlePool {
         const canUse = pass === 0 ? b.state === BrickState.INACTIVE : b.state === BrickState.IDLE_GROUND;
         if (!canUse) continue;
 
-        const angle = Math.random() * Math.PI * 2;
-        const horiz = 2.6 + Math.random() * 5.2;
-        const up = 6.5 + Math.random() * 7.2;
+        const angle = this._rng() * Math.PI * 2;
+        const horiz = 2.6 + this._rng() * 5.2;
+        const up = 6.5 + this._rng() * 7.2;
 
         b.state = BrickState.BURST_BOUNCE;
         b.pos.set(
-          center.x + (Math.random() - 0.5) * 0.6,
+          center.x + (this._rng() - 0.5) * 0.6,
           Math.max(0.4, center.y + 0.4),
-          center.z + (Math.random() - 0.5) * 0.6
+          center.z + (this._rng() - 0.5) * 0.6
         );
         b.vel.set(Math.cos(angle) * horiz, up, Math.sin(angle) * horiz);
-        b.rot.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
-        b.angVel.set((Math.random() - 0.5) * 12, (Math.random() - 0.5) * 12, (Math.random() - 0.5) * 12);
-        b.scale = isGold ? 1.15 : 0.85 + Math.random() * 0.4;
+        b.rot.set(this._rng() * 6, this._rng() * 6, this._rng() * 6);
+        b.angVel.set((this._rng() - 0.5) * 12, (this._rng() - 0.5) * 12, (this._rng() - 0.5) * 12);
+        b.scale = isGold ? 1.15 : 0.85 + this._rng() * 0.4;
         b.bounces = 0;
         b.xpValue = isGold ? 5 : 1;
         b.isGold = isGold;
         b.timer = 0;
         b.age = 0;
 
-        const hex = isGold ? GOLD_HEX : palette[Math.floor(Math.random() * palette.length)];
+        const hex = isGold ? GOLD_HEX : palette[Math.floor(this._rng() * palette.length)];
         this._color.setHex(hex);
         this._instancedBody.setColorAt(i, this._color);
         this._instancedStud.setColorAt(i, this._color);
@@ -336,9 +338,12 @@ export class BrickParticlePool {
       this._instancedStud.setMatrixAt(i, this._dummy.matrix);
     }
 
+    const prevActive = this._activeCount;
     this._activeCount = active;
-    this._instancedBody.instanceMatrix.needsUpdate = true;
-    this._instancedStud.instanceMatrix.needsUpdate = true;
+    if (active > 0 || prevActive > 0) {
+      this._instancedBody.instanceMatrix.needsUpdate = true;
+      this._instancedStud.instanceMatrix.needsUpdate = true;
+    }
 
     // Update shock rings
     for (let i = this._rings.length - 1; i >= 0; i--) {
@@ -396,6 +401,8 @@ export class BrickParticlePool {
     this._instancedBody.geometry.dispose();
     this._instancedStud.geometry.dispose();
     (this._instancedBody.material as THREE.Material).dispose();
+    this._instancedBody.dispose();
+    this._instancedStud.dispose();
     for (const r of this._rings) {
       this._scene.remove(r.mesh);
       r.mat.dispose();
@@ -404,6 +411,8 @@ export class BrickParticlePool {
       this._scene.remove(d.mesh);
       d.mat.dispose();
     }
+    this._rings.length = 0;
+    this._decals.length = 0;
     this._ringGeo.dispose();
     this._decalGeo.dispose();
   }

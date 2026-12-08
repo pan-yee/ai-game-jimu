@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { PlacedGarageModule, SkinDef } from '../data/types';
-import { buildHeroTankRig, createPlasticMaterial, createStuddedBrick, HeroTankRig } from './BrickFactory';
+import {
+  buildHeroTankRig,
+  createPlasticMaterial,
+  createStuddedBrick,
+  disposeObject3D,
+  HeroTankRig,
+} from './BrickFactory';
 
 /**
  * Live 3D Sunlit Holographic Turntable for Home Lobby, 5x5 Garage Builder, and Skin Boutique
@@ -142,6 +148,7 @@ export class GarageTurntable {
   public updateTank(skin: SkinDef, layout: PlacedGarageModule[], triggerSnapBounce = false): void {
     if (this._tankRig) {
       this._pedestal.remove(this._tankRig.root);
+      disposeObject3D(this._tankRig.root);
     }
     this._tankRig = buildHeroTankRig(skin, layout, false);
     this._tankRig.hexShield.visible = true;
@@ -196,6 +203,14 @@ export class GarageTurntable {
     window.removeEventListener('pointermove', this._onPointerMove);
     window.removeEventListener('pointerup', this._onPointerUp);
     window.removeEventListener('resize', this._onResize);
+    this._scene.traverse((obj) => {
+      const dl = obj as THREE.DirectionalLight;
+      if (dl.isDirectionalLight && dl.shadow?.map) {
+        dl.shadow.map.dispose();
+      }
+    });
+    disposeObject3D(this._scene);
+    this._tankRig = null;
     this._renderer.dispose();
   }
 }

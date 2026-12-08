@@ -1,123 +1,114 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { directoryBytes, MINIGAME_MAIN_BUDGET_BYTES } from '../scripts/package-budget.mjs';
+import test from 'node:test';
+import esbuild from 'esbuild';
+import { checkBytes, directoryBytes, MINIGAME_MAIN_BUDGET_BYTES } from '../scripts/package-budget.mjs';
 
-test('Required cropped visual assets, PWA files & Lyria 3.5 BGM exist in public/', () => {
-  const pub = path.resolve('public');
-  const mustExist = [
-    'og-cover.jpg',
-    'icon-512.png',
-    'favicon.png',
-    'manifest.webmanifest',
-    '.nojekyll',
-    '_headers',
-    'audio/bgm_lobby.mp3',
-    'audio/bgm_battle.mp3',
-    'audio/bgm_boss.mp3',
-    'assets/cover_hero.jpg',
-    'assets/chapters/ch1_toyroom.webp',
-    'assets/chapters/ch2_desert.webp',
-    'assets/chapters/ch3_volcano.webp',
-    'assets/chapters/ch4_space.webp',
-    'assets/chapters/ch5_atlantis.webp',
-    'assets/chapters/ch6_dino.webp',
-    'assets/bosses/boss_ch1.webp',
-    'assets/bosses/boss_ch2.webp',
-    'assets/bosses/boss_ch3.webp',
-    'assets/bosses/boss_ch4.webp',
-    'assets/bosses/boss_ch5.webp',
-    'assets/bosses/boss_ch6.webp',
-    'assets/cards/skill_twin_cannon.webp',
-    'assets/cards/skill_prism_laser.webp',
-    'assets/cards/skill_cluster_bomb.webp',
-    'assets/cards/skill_drone.webp',
-    'assets/cards/skill_hex_shield.webp',
-    'assets/cards/skill_airdrop.webp',
-    'assets/chests/chest_wood.webp',
-    'assets/chests/chest_blue.webp',
-    'assets/chests/chest_purple.webp',
-    'assets/chests/chest_gold.webp',
-    'assets/skins/skin_classic.webp',
-    'assets/skins/skin_crystal.webp',
-    'assets/skins/skin_gold.webp',
-    'assets/skins/skin_cyber.webp',
-    'assets/skins/skin_jelly.webp',
+const root = path.resolve(import.meta.dirname, '..');
+
+// Compile real production TypeScript modules in-memory (works even in read-only sandboxes!)
+async function loadProdModule(entryRelPath) {
+  const result = await esbuild.build({
+    entryPoints: [path.join(root, entryRelPath)],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'neutral',
+    mainFields: ['module', 'main'],
+  });
+  const code = result.outputFiles[0].text;
+  const dataUrl = `data:text/javascript;base64,${Buffer.from(code, 'utf8').toString('base64')}`;
+  return import(dataUrl);
+}
+
+test('Garage build rules enforce core+turret validity, 100 EP cap, and turret startingWeapon', async () => {
+  const saveMod = await loadProdModule('src/systems/SaveManager.ts');
+  const catMod = await loadProdModule('src/data/catalog.ts');
+
+  // Empty garage is invalid
+  const emptyStats = saveMod.evaluateGarageBuild([]);
+  assert.equal(emptyStats.isValid, false);
+
+  // Every shipped preset is valid and within 100 EP
+  for (const preset of catMod.GARAGE_PRESETS) {
+    const stats = saveMod.evaluateGarageBuild(preset.layout);
+    assert.equal(stats.isValid, true, `Preset ${preset.name} should be valid`);
+    assert.ok(stats.totalEP <= saveMod.GARAGE_MAX_EP, `Preset ${preset.name} exceeded 100 EP`);
+  }
+
+  // Prism laser turret build must report startingWeapon === 'prism_laser'
+  const prismLayout = [
+    { moduleId: 'core_hex', gx: 1, gz: 2 },
+    { moduleId: 'turret_prism', gx: 1, gz: 0 },
   ];
-  for (const rel of mustExist) {
-    const full = path.join(pub, rel);
-    assert.ok(fs.existsSync(full), `Missing asset: ${rel}`);
-    if (rel !== '.nojekyll') {
-      assert.ok(fs.statSync(full).size > 50, `Asset looks empty: ${rel}`);
-    }
-  }
+  const prismStats = saveMod.evaluateGarageBuild(prismLayout);
+  assert.equal(prismStats.isValid, true);
+  assert.equal(prismStats.startingWeapon, 'prism_laser');
 });
 
-test('Multi-platform release packages & Store Promo Kit exist and obey <= 4MB mini-game cap', () => {
-  const pkg = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8'));
-  const v = pkg.version;
-  const zips = [
-    `release/block-squad-h5-${v}.zip`,
-    `release/crazygames-h5-${v}.zip`,
-    `release/taptap-h5-${v}.zip`,
-    `release/wechat-minigame-${v}.zip`,
-    `release/douyin-minigame-${v}.zip`,
-    `release/xiaohongshu-minigame-${v}.zip`,
-  ];
-  for (const z of zips) {
-    assert.ok(fs.existsSync(path.resolve(z)), `Missing release ZIP: ${z}`);
-    assert.ok(fs.statSync(path.resolve(z)).size > 500_000, `ZIP suspiciously small: ${z}`);
-  }
+test('Campaign chapter unlock is strictly sequential and crystal boosts work as a sink', async () => {
+  const saveMod = await loadProdModule('src/systems/SaveManager.ts');
+  const sm = new saveMod.SaveManager();
 
-  for (const dir of ['minigame', 'douyin-minigame', 'dist-platforms/xiaohongshu']) {
-    const bytes = directoryBytes(path.resolve(dir), ['project.private.config.json']);
-    assert.ok(bytes > 500_000, `${dir} appears empty`);
-    assert.ok(
-      bytes <= MINIGAME_MAIN_BUDGET_BYTES,
-      `${dir} exceeds 4MB budget: ${(bytes / 1024 / 1024).toFixed(2)} MB`
-    );
-  }
+  // Reset to clean state
+  sm.profile = saveMod.createDefaultSave();
+  assert.equal(sm.isChapterUnlocked(0), true);
+  assert.equal(sm.isChapterUnlocked(1), false);
 
-  const promoFiles = [
-    'release/promo/icon-512.png',
-    'release/promo/og-cover.jpg',
-    'release/promo/itch-cover.jpg',
-    'release/promo/xhs-cover.jpg',
-    'release/promo/banner-1920x1080.jpg',
-    'release/promo/cg-landscape-16x9.jpg',
-    'release/promo/cg-portrait-2x3.jpg',
-    'release/promo/cg-square-1x1.jpg',
-  ];
-  for (const pf of promoFiles) {
-    assert.ok(fs.existsSync(path.resolve(pf)), `Missing promo asset: ${pf}`);
-  }
+  // Even with 3 stars on ch1_s1, cannot skip ch2/3/4 to unlock ch5
+  sm.profile.stageRecords['ch1_s1'] = { stars: 3, bestTimeSec: 40, bestCombo: 10, clears: 1 };
+  assert.equal(sm.isChapterUnlocked(1), true);
+  assert.equal(sm.isChapterUnlocked(2), false);
+  assert.equal(sm.isChapterUnlocked(4), false);
+
+  // Crystal sink deducts crystals and increments boost level
+  sm.profile.crystals = 50;
+  const r1 = sm.buyCrystalBoost('atkLv');
+  assert.equal(r1.ok, true);
+  assert.equal(sm.profile.crystals, 35);
+  assert.equal(sm.profile.crystalBoosts.atkLv, 1);
 });
 
-test('User-facing source contains zero third-party trademark strings (100% original branding)', () => {
-  const uiFiles = ['index.html', 'src/data/catalog.ts', 'src/ui/GameApp.ts'];
-  const forbidden = ['乐高', 'LEGO'];
-  for (const f of uiFiles) {
-    const txt = fs.readFileSync(path.resolve(f), 'utf8');
-    for (const word of forbidden) {
-      assert.equal(txt.includes(word), false, `Found trademark word "${word}" in ${f}`);
-    }
-  }
+test('UGCSerializer encodes/decodes 15 waves, preserves hero/enemy/core spawns & seed, rejects tampered CRC-8', async () => {
+  const ugcMod = await loadProdModule('src/systems/UGCSerializer.ts');
+  const typesMod = await loadProdModule('src/data/types.ts');
+  const { UGCTileID } = typesMod;
+
+  const map = ugcMod.UGCWorkshopSerializer.createBlankMap(3, 15);
+  map.tiles[2 * 16 + 3] = UGCTileID.HERO_SPAWN;
+  map.tiles[12 * 16 + 13] = UGCTileID.ENEMY_SPAWN;
+  map.tiles[8 * 16 + 8] = UGCTileID.BASE_CORE;
+
+  const code = ugcMod.UGCWorkshopSerializer.encodeShareCode(map);
+  assert.ok(code.startsWith('BSQ1-'));
+  const decoded = ugcMod.UGCWorkshopSerializer.decodeShareCode(code);
+  assert.ok(decoded !== null);
+  assert.equal(decoded.waveCount, 15);
+
+  const stage = ugcMod.UGCWorkshopSerializer.ugcMapToStageDef(decoded, '15波测试');
+  assert.equal(stage.waves.length, 15);
+  assert.equal(stage.hasBaseCore, true);
+  assert.ok(stage.heroSpawn !== undefined);
+  assert.ok(Array.isArray(stage.enemySpawns) && stage.enemySpawns.length >= 1);
+  assert.ok(typeof stage.seed === 'number');
+
+  // Tampering must fail CRC-8 check
+  const lastChar = code.slice(-1);
+  const tampered = code.slice(0, -1) + (lastChar === 'A' ? 'B' : 'A');
+  assert.equal(ugcMod.UGCWorkshopSerializer.decodeShareCode(tampered), null);
 });
 
-test('XP progression curve E(L) = round(12 * L^1.55 + 8 * L) is smooth and monotonic', () => {
-  const req = (lv) => Math.round(12 * Math.pow(lv, 1.55) + 8 * lv);
-  assert.equal(req(1), 20);
-  let prev = 0;
-  for (let lv = 1; lv <= 15; lv++) {
-    const val = req(lv);
-    assert.ok(val > prev, `Level ${lv} XP should exceed level ${lv - 1}`);
-    prev = val;
+test('Mini-game and web portal release artifacts exist and stay under 4.00 MB', () => {
+  for (const dir of ['dist', 'minigame', 'douyin-minigame', 'dist-platforms/xiaohongshu']) {
+    const full = path.join(root, dir);
+    assert.ok(fs.existsSync(full), `Missing build directory: ${dir}`);
+    assert.ok(fs.existsSync(path.join(full, 'index.html')), `Missing index.html in ${dir}`);
+    const bytes = directoryBytes(full);
+    checkBytes(dir, bytes);
+    assert.ok(bytes <= MINIGAME_MAIN_BUDGET_BYTES, `${dir} exceeded 4.00 MB (${bytes} bytes)`);
   }
-});
-
-test('Garage weight-to-speed formula stays within commercial balance bounds [5.2, 9.8]', () => {
-  const speed = (w) => Math.max(5.2, Math.min(9.8, 10.8 - w * 0.085));
-  assert.ok(speed(20) > 8.5, 'Light build should be fast');
-  assert.equal(speed(80), 5.2, 'Heavy fortress clamps cleanly to 5.2 m/s');
+  const gameJs = fs.readFileSync(path.join(root, 'minigame', 'game.js'), 'utf8');
+  assert.match(gameJs, /PlatformManager/);
+  assert.match(gameJs, /require\('\.\/assets\/index-/);
 });

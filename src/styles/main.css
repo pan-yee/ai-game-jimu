@@ -202,10 +202,11 @@ body,
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 20px;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) calc(18px + env(safe-area-inset-right, 0px)) 10px calc(18px + env(safe-area-inset-left, 0px));
   background: linear-gradient(180deg, rgba(8, 15, 32, 0.92) 0%, rgba(8, 15, 32, 0.55) 100%);
   border-bottom: 1px solid rgba(148, 163, 184, 0.18);
   flex-shrink: 0;
+  flex-wrap: wrap;
 }
 
 .brand-pill {
@@ -587,10 +588,11 @@ body,
 
 .stud-grid-5x5 {
   display: grid;
-  grid-template-columns: repeat(5, 62px);
-  grid-template-rows: repeat(5, 62px);
+  grid-template-columns: repeat(5, minmax(46px, 58px));
+  grid-template-rows: repeat(5, minmax(46px, 58px));
   gap: 6px;
-  padding: 14px;
+  padding: 12px;
+  max-width: 100%;
   border-radius: 18px;
   background: linear-gradient(145deg, #1e293b, #0f172a);
   border: 3px solid #38bdf8;
@@ -733,20 +735,23 @@ body,
 
 .ugc-layout {
   display: grid;
-  grid-template-columns: auto 340px;
+  grid-template-columns: minmax(0, 1fr) 340px;
   gap: 18px;
   align-items: start;
 }
 
 .ugc-grid-16 {
   display: grid;
-  grid-template-columns: repeat(16, 26px);
-  grid-template-rows: repeat(16, 26px);
+  grid-template-columns: repeat(16, minmax(0, 1fr));
+  width: min(100%, 440px);
+  aspect-ratio: 1;
   gap: 2px;
-  padding: 10px;
+  padding: 8px;
   border-radius: 14px;
   background: #0f172a;
   border: 2px solid rgba(56, 189, 248, 0.45);
+  touch-action: none;
+  user-select: none;
 }
 
 .ugc-cell {
@@ -756,7 +761,8 @@ body,
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 13px;
+  font-size: clamp(9px, 2.2vw, 13px);
+  aspect-ratio: 1;
 }
 
 .ugc-cell:hover {
@@ -784,7 +790,7 @@ body,
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 12px 16px;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) calc(14px + env(safe-area-inset-right, 0px)) calc(12px + env(safe-area-inset-bottom, 0px)) calc(14px + env(safe-area-inset-left, 0px));
 }
 
 .battle-hud button,
@@ -1030,12 +1036,20 @@ body,
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 18px;
+  padding: max(12px, env(safe-area-inset-top, 12px)) max(12px, env(safe-area-inset-right, 12px)) max(12px, env(safe-area-inset-bottom, 12px)) max(12px, env(safe-area-inset-left, 12px));
+  overflow-y: auto;
+}
+
+.modal-backdrop > .glass-panel {
+  max-height: 92dvh;
+  overflow-y: auto;
 }
 
 .rogue-modal {
   width: min(860px, 96vw);
-  padding: 24px;
+  max-height: 92dvh;
+  overflow-y: auto;
+  padding: 20px;
   text-align: center;
 }
 
@@ -1166,14 +1180,135 @@ body,
   .ugc-layout {
     grid-template-columns: 1fr;
   }
-  .stages-grid,
-  .rogue-cards {
+  .stages-grid {
     grid-template-columns: 1fr;
   }
   .chapter-hero-header {
     grid-template-columns: 1fr;
   }
   .hud-top {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
+}
+
+/* Portrait phone (390x844): stack rogue cards cleanly, zero horizontal overflow */
+@media (max-width: 640px) and (orientation: portrait) {
+  .screen-body {
+    padding: 12px;
+  }
+  .rogue-cards {
+    grid-template-columns: 1fr;
+    gap: 10px;
+    margin: 12px 0;
+  }
+  .rogue-card {
+    flex-direction: row;
+    text-align: left;
+    padding: 10px 12px;
+  }
+  .rogue-card img {
+    width: 64px;
+    height: 64px;
+    flex-shrink: 0;
+  }
+  .stud-grid-5x5 {
+    grid-template-columns: repeat(5, minmax(44px, 1fr));
+    grid-template-rows: repeat(5, minmax(44px, 1fr));
+    width: 100%;
+    max-width: 320px;
+    padding: 10px;
+    gap: 5px;
+  }
+  .hud-top {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
+  }
+  .hud-center-col {
+    grid-column: 1 / -1;
+  }
+  #hud-armor-row,
+  #hud-stars-live,
+  #hud-stats-mini,
+  .weapon-dock {
+    display: none !important;
+  }
+  .hud-card {
+    padding: 6px 9px;
+  }
+  .brick-btn {
+    min-height: 44px;
+  }
+}
+
+/* Landscape phone (844x390): keep 3-column rogue cards + compact HUD so modal never traps player */
+@media (max-height: 520px) {
+  .rogue-modal {
+    padding: 12px 14px;
+  }
+  .rogue-modal h2 {
+    font-size: 17px !important;
+    margin-top: 2px !important;
+  }
+  .rogue-cards {
+    grid-template-columns: repeat(3, 1fr) !important;
+    gap: 10px;
+    margin: 10px 0;
+  }
+  .rogue-card {
+    padding: 8px 10px;
+    gap: 4px;
+  }
+  .rogue-card img {
+    width: 62px;
+    height: 62px;
+  }
+  .rogue-card p {
+    font-size: 11px !important;
+    line-height: 1.3 !important;
+  }
+  .hud-top {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) !important;
+    gap: 8px;
+  }
+  .hud-card {
+    padding: 6px 9px;
+  }
+  .vstick-zone {
+    width: 96px;
+    height: 96px;
+  }
+  .vstick-knob {
+    width: 40px;
+    height: 40px;
+    left: 28px;
+    top: 28px;
+  }
+}
+
+.brick-btn:focus-visible,
+.rogue-card:focus-visible,
+.chapter-card:focus-visible,
+.stud-cell:focus-visible,
+.ugc-cell:focus-visible,
+button:focus-visible {
+  outline: 2.5px solid #fde047;
+  outline-offset: 2px;
+}
+
+.fire-btn {
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  border: 3px solid #f97316;
+  background: radial-gradient(circle at 35% 30%, #fb923c, #dc2626);
+  color: #fff;
+  font-weight: 900;
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 8px 22px rgba(239, 68, 68, 0.45);
+  cursor: pointer;
+  touch-action: none;
 }

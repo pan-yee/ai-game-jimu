@@ -20,13 +20,25 @@ async function main() {
     throw new Error('请先安装 miniprogram-ci：npm install --no-save --package-lock=false miniprogram-ci@2.1.31');
   }
 
-  buildTarget('wechat');
+  const defaultProjectPath = path.join(root, 'minigame');
   const projectPath = process.env.WECHAT_PROJECT_PATH
     ? path.resolve(process.env.WECHAT_PROJECT_PATH)
-    : path.join(root, 'minigame');
-  const config = JSON.parse(fs.readFileSync(path.join(projectPath, 'project.config.json'), 'utf8'));
+    : defaultProjectPath;
+  let existingAppId = process.env.WECHAT_APPID || '';
+  const cfgFile = path.join(projectPath, 'project.config.json');
+  if (!existingAppId && fs.existsSync(cfgFile)) {
+    try {
+      existingAppId = JSON.parse(fs.readFileSync(cfgFile, 'utf8')).appid || '';
+    } catch {
+      existingAppId = '';
+    }
+  }
+  if (projectPath === defaultProjectPath) {
+    buildTarget('wechat', { appid: existingAppId });
+  }
+  const config = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
   if (!config.appid || config.appid === 'touristappid' || config.compileType !== 'game') {
-    throw new Error('请先在 minigame/project.config.json 填入真实小游戏 appid（不能为 touristappid）');
+    throw new Error('请设置环境变量 WECHAT_APPID 或在 minigame/project.config.json 填入真实小游戏 appid（不能为 touristappid）');
   }
 
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));

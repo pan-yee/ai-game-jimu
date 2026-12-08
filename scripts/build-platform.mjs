@@ -11,7 +11,7 @@ const distDir = path.join(root, 'dist');
 
 const VALID = ['wechat', 'douyin', 'xiaohongshu'];
 
-export function buildTarget(target) {
+export function buildTarget(target, options = {}) {
   if (!VALID.includes(target)) {
     throw new Error(`Unsupported target "${target}". Expected one of: ${VALID.join(', ')}`);
   }
@@ -45,6 +45,10 @@ export function buildTarget(target) {
 
   // 3. Emit platform-specific entry game.js & manifests
   const sdkGlobal = target === 'wechat' ? 'wx' : target === 'douyin' ? 'tt' : 'xhs';
+  const distAssetsDir = path.join(outDir, 'assets');
+  const mainJsBundle = fs.existsSync(distAssetsDir)
+    ? fs.readdirSync(distAssetsDir).find((f) => /^index-.*\.js$/.test(f)) || ''
+    : '';
   const entryJs = `'use strict';
 const { PlatformManager } = require('./PlatformManager');
 const sdk = typeof ${sdkGlobal} !== 'undefined' ? ${sdkGlobal} : null;
@@ -52,6 +56,10 @@ const pm = new PlatformManager('${target}', sdk);
 pm.initShare('积木小队：5×5自由拼装战车，0.25秒完美弹反炸碎巨型Boss！', './og-cover.jpg');
 if (typeof globalThis !== 'undefined') {
   globalThis.__BLOCK_SQUAD_PLATFORM__ = pm;
+}
+// Boot web bundle when running in a DOM/WebGL-compatible runtime
+if (typeof document !== 'undefined' && '${mainJsBundle}') {
+  require('./assets/${mainJsBundle}');
 }
 `;
   fs.writeFileSync(path.join(outDir, 'game.js'), entryJs, 'utf8');
@@ -74,7 +82,7 @@ if (typeof globalThis !== 'undefined') {
       setting: { urlCheck: true, es6: true, enhance: true, postcss: true, minified: true },
       compileType: 'game',
       libVersion: '3.7.0',
-      appid: 'touristappid',
+      appid: options.appid || process.env.WECHAT_APPID || 'touristappid',
       projectname: 'block-squad-jimu-wechat',
     };
     fs.writeFileSync(path.join(outDir, 'project.config.json'), JSON.stringify(wxCfg, null, 2) + '\n', 'utf8');

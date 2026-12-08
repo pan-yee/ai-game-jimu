@@ -10,13 +10,44 @@ import { GARAGE_MODULES } from '../data/catalog';
 
 // Shared geometry cache to minimize draw overhead and memory
 const sharedBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+sharedBoxGeo.userData.shared = true;
 const sharedStudGeo = new THREE.CylinderGeometry(0.16, 0.16, 0.12, 10);
+sharedStudGeo.userData.shared = true;
 const sharedWheelGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.18, 12);
 sharedWheelGeo.rotateZ(Math.PI / 2);
+sharedWheelGeo.userData.shared = true;
 const sharedBarrelGeo = new THREE.CylinderGeometry(0.11, 0.12, 1.15, 10);
 sharedBarrelGeo.rotateX(Math.PI / 2);
+sharedBarrelGeo.userData.shared = true;
 const sharedConeGeo = new THREE.ConeGeometry(0.18, 0.65, 8);
 sharedConeGeo.rotateX(-Math.PI / 2);
+sharedConeGeo.userData.shared = true;
+
+/** Safely dispose all non-shared GPU geometries, materials, and textures in a Three.js subtree */
+export function disposeObject3D(root: THREE.Object3D | null | undefined): void {
+  if (!root) return;
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (mesh.geometry && !mesh.geometry.userData?.shared) {
+      mesh.geometry.dispose();
+    }
+    const matOrArr = mesh.material as THREE.Material | THREE.Material[] | undefined;
+    if (matOrArr) {
+      const mats = Array.isArray(matOrArr) ? matOrArr : [matOrArr];
+      for (const m of mats) {
+        if (!m || m.userData?.shared) continue;
+        const anyMat = m as unknown as Record<string, unknown>;
+        for (const key of ['map', 'roughnessMap', 'metalnessMap', 'normalMap', 'emissiveMap', 'alphaMap']) {
+          const tex = anyMat[key] as THREE.Texture | undefined;
+          if (tex && !tex.userData?.shared) {
+            tex.dispose();
+          }
+        }
+        m.dispose();
+      }
+    }
+  });
+}
 
 let cachedHexTexture: THREE.CanvasTexture | null = null;
 const baseplateTextureCache = new Map<ChapterThemeId, THREE.CanvasTexture>();
@@ -68,6 +99,7 @@ export function createHexShieldTexture(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
+  tex.userData.shared = true;
   cachedHexTexture = tex;
   return tex;
 }
@@ -145,16 +177,18 @@ export function createBaseplateTexture(theme: ChapterThemeId): THREE.CanvasTextu
   ctx.fillRect(0, 0, size / 2, size / 2);
   ctx.fillRect(size / 2, size / 2, size / 2, size / 2);
 
-  // Tile border seams
+  // Tile border seams (subtle matte recess for 70/25/5 calm ground hierarchy)
   ctx.strokeStyle = p.seam;
-  ctx.lineWidth = 3;
-  ctx.strokeRect(1.5, 1.5, size - 3, size - 3);
+  ctx.globalAlpha = 0.42;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(1, 1, size - 2, size - 2);
   ctx.beginPath();
   ctx.moveTo(size / 2, 0);
   ctx.lineTo(size / 2, size);
   ctx.moveTo(0, size / 2);
   ctx.lineTo(size, size / 2);
   ctx.stroke();
+  ctx.globalAlpha = 1.0;
 
   // 8x8 embossed LEGO studs per tile
   const step = size / 8;
@@ -258,13 +292,13 @@ export function createPlasticMaterial(
       emissiveIntensity: emissiveIntensity || 0.16,
     });
   }
-  // Classic Glossy ABS Toy Brick (Roughness ~0.15 + Clearcoat bevel feel)
+  // Calibrated ABS Toy Brick (clean satin-gloss plastic without noisy wet glare)
   return new THREE.MeshPhysicalMaterial({
     color,
-    roughness: 0.16,
-    metalness: 0.06,
-    clearcoat: 0.85,
-    clearcoatRoughness: 0.14,
+    roughness: 0.34,
+    metalness: 0.05,
+    clearcoat: 0.48,
+    clearcoatRoughness: 0.24,
     emissive,
     emissiveIntensity,
   });
@@ -890,14 +924,16 @@ export function buildBiomeArena(
   const e = envMap[theme];
   const fullSize = halfSize * 2;
 
-  // Main studded baseplate floor
-  const floorTex = createBaseplateTexture(theme).clone();
+  // Main studded baseplate floor (matte calm ground so projectiles & silhouettes pop)
+  const baseTex = createBaseplateTexture(theme);
+  baseTex.userData.shared = true;
+  const floorTex = baseTex.clone();
   floorTex.needsUpdate = true;
-  floorTex.repeat.set(fullSize / 4.2, fullSize / 4.2);
+  floorTex.repeat.set(fullSize / 5.2, fullSize / 5.2);
   const floorMat = new THREE.MeshStandardMaterial({
     map: floorTex,
-    roughness: 0.34,
-    metalness: 0.06,
+    roughness: 0.72,
+    metalness: 0.04,
   });
   const floor = new THREE.Mesh(new THREE.BoxGeometry(fullSize, 0.8, fullSize), floorMat);
   floor.position.set(0, -0.4, 0);

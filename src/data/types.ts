@@ -241,6 +241,10 @@ export interface StageDef {
   hasToyTrain?: boolean;
   hasMeteorZone?: boolean;
   arenaHalfSize: number;
+  heroSpawn?: { x: number; z: number };
+  coreSpawn?: { x: number; z: number };
+  enemySpawns?: Array<{ x: number; z: number }>;
+  seed?: number;
   waves: WaveDef[];
   props: ArenaPropSpec[];
   boss?: BossBlueprint;
@@ -334,6 +338,12 @@ export interface SaveProfile {
   totalParries: number;
   totalBricksCollected: number;
   savedUgcCodes: Array<{ name: string; code: string }>;
+  crystalBoosts?: {
+    atkLv: number;
+    armorLv: number;
+    greedLv: number;
+  };
+  bestSeedScores?: Record<string, { score: number; timeSec: number; stars: number }>;
   settings: {
     bgmVolume: number;
     sfxVolume: number;
@@ -361,6 +371,7 @@ export interface BattleResult {
   chestEarned: ChestTier | null;
   isFirstClear: boolean;
   isUgc: boolean;
+  seed?: number;
 }
 
 export interface RogueOffer {

@@ -74,6 +74,7 @@ export class GameApp {
   private _battle: BattleEngine | null = null;
   private _currentStage: StageDef | null = null;
   private _currentStageIsUgc = false;
+  private _isPracticeRun = false;
 
   // Battle overlay dynamic refs
   private _hudRoot: HTMLElement | null = null;
@@ -81,8 +82,17 @@ export class GameApp {
   private _bossCutinRoot: HTMLElement | null = null;
   private _lastBattleResult: BattleResult | null = null;
   private _doubledClaimed = false;
+  private _runSessionToken = 0;
+  private _creditedTotals: { coins: number; kills: number; parries: number; bricks: number; passXp: number } | null = null;
+  private _adBusy = false;
   private _rerollUsedThisLevel = false;
   private _settingsOpen = false;
+  private _bannerToken = 0;
+  private _lastWeaponsSig = '';
+  private _lastBossSig = '';
+  private _lastStarsSig = '';
+  private _lastMiniSig = '';
+  private _ugcPointerUpHandler: (() => void) | null = null;
 
   constructor() {
     this._viewportRoot = document.getElementById('viewport-root')!;
@@ -158,6 +168,12 @@ export class GameApp {
   }
 
   private _cleanupViews(): void {
+    this._runSessionToken++;
+    if (this._ugcPointerUpHandler) {
+      window.removeEventListener('pointerup', this._ugcPointerUpHandler);
+      window.removeEventListener('pointercancel', this._ugcPointerUpHandler);
+      this._ugcPointerUpHandler = null;
+    }
     if (this._turntable) {
       this._turntable.dispose();
       this._turntable = null;
@@ -169,6 +185,10 @@ export class GameApp {
     this._hudRoot = null;
     this._modalRoot = null;
     this._bossCutinRoot = null;
+    this._lastWeaponsSig = '';
+    this._lastBossSig = '';
+    this._lastStarsSig = '';
+    this._lastMiniSig = '';
     this._viewportRoot.innerHTML = '';
     this._uiRoot.innerHTML = '';
   }
@@ -361,7 +381,7 @@ export class GameApp {
                   0
                 );
                 return `
-                  <div class="chapter-card ${c.index === ch.index ? 'selected' : ''} ${!unlocked ? 'locked' : ''}" data-ch="${c.index}">
+                  <div class="chapter-card ${c.index === ch.index ? 'selected' : ''} ${!unlocked ? 'locked' : ''}" data-ch="${c.index}" tabindex="0" role="button">
                     <img src="${c.banner}" alt="${c.name}" />
                     <div>
                       <div style="display:flex;align-items:center;gap:6px;">
@@ -460,17 +480,25 @@ export class GameApp {
 
     this._bindCommonNav();
     this._uiRoot.querySelectorAll<HTMLElement>('[data-ch]').forEach((el) => {
-      el.addEventListener('click', () => {
+      const selectCh = () => {
         audioManager.playUiClick();
         this._selectedChapter = Number(el.dataset.ch);
         this._renderCampaign();
+      };
+      el.addEventListener('click', selectCh);
+      el.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          selectCh();
+        }
       });
     });
     this._uiRoot.querySelectorAll<HTMLElement>('[data-launch-stage], [data-preview-stage]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const id = btn.dataset.launchStage || btn.dataset.previewStage;
+        const isPreview = Boolean(btn.dataset.previewStage);
         const st = id ? getStageById(id) : undefined;
-        if (st) this.launchStage(st, false);
+        if (st) this.launchStage(st, isPreview, isPreview);
       });
     });
   }
@@ -766,14 +794,20 @@ export class GameApp {
   // =========================================================================
   private _renderChestsAndPass(): void {
     const p = saveManager.profile;
+    const boosts = p.crystalBoosts || { atkLv: 0, armorLv: 0, greedLv: 0 };
+    const boostDefs: Array<{ key: 'atkLv' | 'armorLv' | 'greedLv'; name: string; desc: string; icon: string }> = [
+      { key: 'atkLv', name: '晶体火控增幅', desc: '每级永久 +3 基础攻击力', icon: '🔥' },
+      { key: 'armorLv', name: '纳米护甲镀层', desc: '每级永久 +15 装甲耐久', icon: '🛡️' },
+      { key: 'greedLv', name: '积木磁吸萃取', desc: '每级永久 +5% 经验转化效率', icon: '🧲' },
+    ];
     this._uiRoot.innerHTML = `
       <div class="shell-screen">
         <div class="shell-backdrop" style="background-image:url('./assets/ui/garage_backdrop.webp')"></div>
-        ${this._renderTopBar(true, '四阶积木宝箱 · 赛季通行证')}
+        ${this._renderTopBar(true, '四阶积木宝箱 · 晶体工坊与通行证')}
         <div class="screen-body" style="display:flex;flex-direction:column;gap:18px;">
           <div class="glass-panel" style="padding:18px;">
             <h2 style="font-size:20px;font-weight:900;margin-bottom:12px;">🎁 四阶积木补给宝箱（可开出传说涂装与海量积木币）</h2>
-            <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:14px;">
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;">
               ${(Object.keys(CHESTS) as ChestTier[])
                 .map((tier) => {
                   const c = CHESTS[tier];
@@ -799,11 +833,39 @@ export class GameApp {
           </div>
 
           <div class="glass-panel" style="padding:18px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px;">
+              <h2 style="font-size:20px;font-weight:900;">💎 能量水晶核心强化（永久战车科技）</h2>
+              <span style="font-size:12px;color:#67e8f9;font-weight:800;">当前持有：💎 ${p.crystals} 水晶</span>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;">
+              ${boostDefs
+                .map((b) => {
+                  const lv = boosts[b.key] || 0;
+                  const cost = 15 + lv * 10;
+                  const maxed = lv >= 10;
+                  return `
+                    <div style="padding:14px;border-radius:14px;background:rgba(15,23,42,0.85);border:1.5px solid rgba(34,211,238,0.35);display:flex;flex-direction:column;gap:8px;justify-content:space-between;">
+                      <div style="display:flex;justify-content:space-between;align-items:center;">
+                        <strong style="font-size:15px;">${b.icon} ${b.name}</strong>
+                        <span class="rarity-tag">Lv.${lv}/10</span>
+                      </div>
+                      <div style="font-size:12px;color:#cbd5e1;">${b.desc}</div>
+                      <button class="brick-btn sm ${maxed ? 'slate' : 'yellow'}" data-crystal-boost="${b.key}" ${maxed ? 'disabled' : ''}>
+                        ${maxed ? '✓ 已满级' : `💎 ${cost} 强化升级`}
+                      </button>
+                    </div>
+                  `;
+                })
+                .join('')}
+            </div>
+          </div>
+
+          <div class="glass-panel" style="padding:18px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px;">
               <h2 style="font-size:20px;font-weight:900;">🏆 赛季积木通行证（当前经验：${p.battlePassXP} XP）</h2>
               <span style="font-size:12px;color:#86efac;">闯关、拿三星、开宝箱均可自动累积通行证经验</span>
             </div>
-            <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:10px;">
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;">
               ${BATTLE_PASS_TIERS.map((t) => {
                 const reached = p.battlePassXP >= t.xpRequired;
                 const claimed = p.claimedPassLevels.includes(t.level);
@@ -846,6 +908,15 @@ export class GameApp {
         const res = saveManager.claimBattlePassTier(lv);
         this.showToast(res.msg, res.ok ? 'gold' : 'red');
         if (res.ok) audioManager.playFanfare('chest');
+        this._renderChestsAndPass();
+      });
+    });
+    this._uiRoot.querySelectorAll<HTMLElement>('[data-crystal-boost]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const kind = btn.dataset.crystalBoost as 'atkLv' | 'armorLv' | 'greedLv';
+        const res = saveManager.buyCrystalBoost(kind);
+        this.showToast(res.msg, res.ok ? 'gold' : 'red');
+        if (res.ok) audioManager.playFanfare('levelup');
         this._renderChestsAndPass();
       });
     });
@@ -914,7 +985,7 @@ export class GameApp {
                 ${Array.from({ length: 256 }, (_, idx) => {
                   const tile = this._ugcMap.tiles[idx] as UGCTileID;
                   const br = UGC_BRUSHES.find((b) => b.id === tile) || UGC_BRUSHES[0];
-                  return `<div class="ugc-cell" data-idx="${idx}" style="background:${br.color};">${tile === 0 ? '' : br.icon}</div>`;
+                  return `<div class="ugc-cell" data-idx="${idx}" tabindex="0" role="button" aria-label="地图格 ${idx + 1}" style="background:${br.color};">${tile === 0 ? '' : br.icon}</div>`;
                 }).join('')}
               </div>
               <div style="font-size:12px;color:#93c5fd;">点击或拖动网格像搭积木一样布置 16×16 关卡，支持 0 后端成本 RLE+CRC8 分享码！</div>
@@ -937,9 +1008,12 @@ export class GameApp {
                   <span>敌军波次数量</span>
                   <span style="color:#fde047;">${this._ugcMap.waveCount} 波</span>
                 </div>
-                <input type="range" min="1" max="8" value="${this._ugcMap.waveCount}" id="ugc-waves-slider" style="width:100%;" />
+                <input type="range" min="1" max="15" value="${this._ugcMap.waveCount}" id="ugc-waves-slider" style="width:100%;" />
               </div>
-              <button class="brick-btn yellow lg" style="width:100%;" id="ugc-play-btn">▶ 立即 3D 试玩此地图</button>
+              <div style="display:grid;grid-template-columns:1fr auto;gap:8px;">
+                <button class="brick-btn yellow lg" id="ugc-play-btn">▶ 立即 3D 试玩此地图</button>
+                <button class="brick-btn green" id="ugc-save-draft-btn">💾 保存草稿</button>
+              </div>
 
               <div style="border-top:1px solid rgba(148,163,184,0.2);padding-top:10px;">
                 <div style="font-size:12px;font-weight:800;color:#fde047;margin-bottom:6px;">分享码 (BSQ1- RLE+CRC8)</div>
@@ -949,6 +1023,29 @@ export class GameApp {
                   <button class="brick-btn purple sm" id="ugc-import-btn">📥 导入解析码</button>
                 </div>
               </div>
+
+              ${
+                saveManager.profile.savedUgcCodes.length > 0
+                  ? `<div style="border-top:1px solid rgba(148,163,184,0.2);padding-top:10px;">
+                      <div style="font-size:12px;font-weight:800;color:#7dd3fc;margin-bottom:6px;">📁 我的本地草稿库 (${saveManager.profile.savedUgcCodes.length})</div>
+                      <div style="display:flex;flex-direction:column;gap:6px;max-height:130px;overflow-y:auto;">
+                        ${saveManager.profile.savedUgcCodes
+                          .map(
+                            (d, idx) => `
+                              <div style="padding:7px 9px;border-radius:9px;background:rgba(15,23,42,0.8);border:1px solid rgba(148,163,184,0.25);display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                                <span style="font-size:12px;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${d.name}</span>
+                                <div style="display:flex;gap:4px;flex-shrink:0;">
+                                  <button class="brick-btn sm" data-load-draft="${idx}">载入</button>
+                                  <button class="brick-btn red sm" data-del-draft="${idx}">删</button>
+                                </div>
+                              </div>
+                            `
+                          )
+                          .join('')}
+                      </div>
+                    </div>`
+                  : ''
+              }
 
               <div style="border-top:1px solid rgba(148,163,184,0.2);padding-top:10px;">
                 <div style="font-size:12px;font-weight:800;color:#86efac;margin-bottom:8px;">🌟 官方每周精选神图</div>
@@ -992,7 +1089,11 @@ export class GameApp {
       this._renderUgcWorkshop();
     });
 
-    // Paint drag on 16x16 grid
+    // Paint drag on 16x16 grid (supports mouse, touch elementFromPoint, and keyboard Enter/Space)
+    if (this._ugcPointerUpHandler) {
+      window.removeEventListener('pointerup', this._ugcPointerUpHandler);
+      window.removeEventListener('pointercancel', this._ugcPointerUpHandler);
+    }
     let painting = false;
     const gridEl = document.getElementById('ugc-grid');
     const paintCell = (cell: HTMLElement) => {
@@ -1012,12 +1113,51 @@ export class GameApp {
       audioManager.playGarageSnap(this._ugcBrush === 0);
       paintCell(cell);
     });
-    gridEl?.addEventListener('pointerover', (e) => {
+    gridEl?.addEventListener('pointermove', (e) => {
       if (!painting) return;
-      const cell = (e.target as HTMLElement).closest('.ugc-cell') as HTMLElement | null;
+      const hit = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
+      const cell = hit?.closest('.ugc-cell') as HTMLElement | null;
       if (cell) paintCell(cell);
     });
-    window.addEventListener('pointerup', () => (painting = false), { once: false });
+    gridEl?.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const cell = (e.target as HTMLElement).closest('.ugc-cell') as HTMLElement | null;
+      if (!cell) return;
+      e.preventDefault();
+      audioManager.playGarageSnap(this._ugcBrush === 0);
+      paintCell(cell);
+    });
+    this._ugcPointerUpHandler = () => {
+      painting = false;
+    };
+    window.addEventListener('pointerup', this._ugcPointerUpHandler);
+    window.addEventListener('pointercancel', this._ugcPointerUpHandler);
+
+    document.getElementById('ugc-save-draft-btn')?.addEventListener('click', () => {
+      const code = UGCWorkshopSerializer.encodeShareCode(this._ugcMap);
+      saveManager.saveUgcDraft(`${this._ugcName} (${this._ugcMap.waveCount}波)`, code);
+      audioManager.playGarageSnap(false);
+      this.showToast('地图草稿已保存到本地草稿库！', 'green');
+      this._renderUgcWorkshop();
+    });
+    this._uiRoot.querySelectorAll<HTMLElement>('[data-load-draft]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const draft = saveManager.profile.savedUgcCodes[Number(btn.dataset.loadDraft)];
+        const decoded = draft ? UGCWorkshopSerializer.decodeShareCode(draft.code) : null;
+        if (decoded) {
+          this._ugcMap = decoded;
+          this._ugcName = draft.name;
+          this.showToast(`已载入草稿「${draft.name}」`, 'gold');
+          this._renderUgcWorkshop();
+        }
+      });
+    });
+    this._uiRoot.querySelectorAll<HTMLElement>('[data-del-draft]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        saveManager.deleteUgcDraft(Number(btn.dataset.delDraft));
+        this._renderUgcWorkshop();
+      });
+    });
 
     document.getElementById('ugc-copy-btn')?.addEventListener('click', async () => {
       const code = UGCWorkshopSerializer.encodeShareCode(this._ugcMap);
@@ -1061,7 +1201,7 @@ export class GameApp {
   private _renderCodex(): void {
     const gallery = [
       { title: '主角战车 T1→T4 四阶进化图鉴', img: './assets/skins/evolution_tree.webp', desc: '局内随等级与觉醒超武自动显现重装肩炮与黄金王冠形态。' },
-      { title: '双人联机·磁吸合体巨坦', img: './assets/ui/coop_banner.webp', desc: '攒满协同能量后 1P 蓝黄车与 2P 红白车金色电弧合体，18秒双炮齐射清屏。' },
+      { title: '双人同屏 · 磁吸合体巨坦', img: './assets/ui/coop_banner.webp', desc: '支持单人、AI 智能僚机与本地双人同屏：攒满协同能量后 1P 蓝黄车与 2P 红白车金色电弧合体，18秒双炮齐射清屏。' },
       { title: '3D 刚性绑骨与骨骼挂点蓝图', img: './assets/codex/rig_blueprint.webp', desc: '100% 刚性权重规范，完整覆盖双管主角车、指挥官小人与六足蜘蛛 Boss 骨架。' },
       { title: '商业 VFX 物理崩解序列帧图集', img: './assets/vfx/vfx_atlas.webp', desc: '包含 4 阶段积木爆裂、六边盾黄金弹反冲击波、棱镜激光与磁吸龙卷风。' },
       { title: '15 秒电影级宣传 PV 四格关键帧', img: './assets/codex/pv_storyboard.webp', desc: '磁吸秒拼 → 漂移开盾弹反 → 0.2× 子弹时间轰碎Boss → 登顶胜利。' },
@@ -1095,17 +1235,26 @@ export class GameApp {
   // =========================================================================
   // 8. LAUNCH 3D BATTLE & COMMERCIAL HUD
   // =========================================================================
-  public launchStage(stage: StageDef, isUgc: boolean): void {
+  public launchStage(stage: StageDef, isUgc: boolean, isPractice = false): void {
+    const p = saveManager.profile;
+    const stats = evaluateGarageBuild(p.garageLayout);
+    if (!stats.isValid) {
+      this.showToast('⚠️ 请先在积木车库装配至少 1 个核心舱和 1 个主炮塔！', 'red');
+      this.navigate('garage');
+      return;
+    }
+
     audioManager.unlock();
     this._cleanupViews();
     this._screen = 'battle';
     this._currentStage = stage;
     this._currentStageIsUgc = isUgc;
+    this._isPracticeRun = isPractice;
     this._lastBattleResult = null;
     this._doubledClaimed = false;
+    this._creditedTotals = null;
+    this._adBusy = false;
 
-    const p = saveManager.profile;
-    const stats = evaluateGarageBuild(p.garageLayout);
     const skin = SKINS[p.equippedSkin];
     const isFirstClear = !isUgc && !(p.stageRecords[stage.id]?.clears > 0);
 
@@ -1136,6 +1285,7 @@ export class GameApp {
       screenShake: p.settings.screenShake,
       isFirstClear,
       isUgc,
+      crystalBoosts: p.crystalBoosts,
       callbacks: {
         onHudUpdate: (snap) => this._updateBattleHud(snap),
         onLevelUpOffer: (offers, lv) => {
@@ -1148,6 +1298,17 @@ export class GameApp {
           this._showEvolutionBanner(title, desc, icon);
         },
         onToast: (msg, tone) => this.showToast(msg, tone),
+        onPauseToggle: (paused) => {
+          if (!this._battle || this._battle.levelUpPending) return;
+          if (paused) {
+            this._battle.togglePause(true);
+            this._showPauseModal();
+          } else {
+            if (this._modalRoot) this._modalRoot.innerHTML = '';
+            this._battle.togglePause(false);
+            document.getElementById('hud-pause-btn')?.focus();
+          }
+        },
         onBattleEnd: (res) => {
           platformBridge.notifyGameplayStop();
           if (res.victory) platformBridge.notifyHappytime();
@@ -1189,7 +1350,7 @@ export class GameApp {
             <span id="hud-time">00:00</span>
             <span id="hud-combo" style="color:#fde047;">0 连击</span>
           </div>
-          <div id="hud-base-wrap" class="hud-card" style="width:320px;display:${stage.hasBaseCore ? 'block' : 'none'};padding:7px 12px;">
+          <div id="hud-base-wrap" class="hud-card" style="width:min(320px,100%);display:${stage.hasBaseCore ? 'block' : 'none'};padding:7px 12px;">
             <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:900;margin-bottom:3px;">
               <span style="color:#67e8f9;">💎 基地核心耐久</span>
               <span id="hud-base-txt">500 / 500</span>
@@ -1227,6 +1388,14 @@ export class GameApp {
           }
         </div>
         <div class="action-pad">
+          ${
+            isTouch
+              ? `<button class="fire-btn" id="hud-fire-btn" style="display:${saveManager.profile.settings.autoFire ? 'none' : 'flex'};">
+                  <span style="font-size:18px;">🔥</span>
+                  <span>开火</span>
+                </button>`
+              : ''
+          }
           <button class="combine-btn" id="hud-combine-btn" style="display:${saveManager.profile.coopMode === 'solo' ? 'none' : 'flex'};">
             <span style="font-size:16px;">⚡</span>
             <span id="hud-combine-txt">0%</span>
@@ -1239,14 +1408,17 @@ export class GameApp {
       </div>
     `;
 
-    document.getElementById('hud-parry-btn')?.addEventListener('click', () => {
+    const parryBtnEl = document.getElementById('hud-parry-btn');
+    parryBtnEl?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
       this._battle?.triggerHexShield();
     });
-    document.getElementById('hud-combine-btn')?.addEventListener('click', () => {
+    document.getElementById('hud-combine-btn')?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
       this._battle?.triggerCoopCombine();
     });
     document.getElementById('hud-pause-btn')?.addEventListener('click', () => {
-      if (!this._battle) return;
+      if (!this._battle || this._battle.levelUpPending) return;
       this._battle.togglePause();
       if (this._battle.paused) this._showPauseModal();
     });
@@ -1256,39 +1428,82 @@ export class GameApp {
       saveManager.save();
       this._battle?.setAutoFire(next);
       (e.currentTarget as HTMLElement).textContent = next ? '自动开火:开' : '自动开火:关';
+      const fireBtn = document.getElementById('hud-fire-btn');
+      if (fireBtn) fireBtn.style.display = next ? 'none' : 'flex';
     });
 
-    // Touch virtual joystick bindings
+    // Touch virtual joystick & manual fire button bindings
     if (isTouch) {
       const zone = document.getElementById('vstick-move');
       const knob = document.getElementById('vstick-move-knob');
+      let moveX = 0;
+      let moveY = 0;
+      let manualFiring = false;
+      const pushTouch = () => {
+        const aimX = manualFiring ? (Math.hypot(moveX, moveY) > 0.12 ? moveX : 0.01) : 0;
+        const aimY = manualFiring ? (Math.hypot(moveX, moveY) > 0.12 ? moveY : -1) : 0;
+        this._battle?.setTouchInput(moveX, moveY, aimX, aimY);
+      };
+
+      const fireBtn = document.getElementById('hud-fire-btn');
+      if (fireBtn) {
+        let firePid: number | null = null;
+        fireBtn.addEventListener('pointerdown', (e) => {
+          if (firePid !== null) return;
+          e.preventDefault();
+          firePid = e.pointerId;
+          fireBtn.setPointerCapture(e.pointerId);
+          manualFiring = true;
+          pushTouch();
+        });
+        const stopFire = (e: PointerEvent) => {
+          if (firePid !== e.pointerId) return;
+          firePid = null;
+          manualFiring = false;
+          pushTouch();
+        };
+        fireBtn.addEventListener('pointerup', stopFire);
+        fireBtn.addEventListener('pointercancel', stopFire);
+        fireBtn.addEventListener('lostpointercapture', stopFire);
+      }
+
       if (zone && knob) {
         let activeId: number | null = null;
         const maxR = 38;
-        zone.addEventListener('pointerdown', (e) => {
-          activeId = e.pointerId;
-          zone.setPointerCapture(e.pointerId);
-        });
-        zone.addEventListener('pointermove', (e) => {
-          if (activeId !== e.pointerId) return;
+        const updateStick = (clientX: number, clientY: number) => {
           const rect = zone.getBoundingClientRect();
-          const dx = e.clientX - (rect.left + rect.width / 2);
-          const dy = e.clientY - (rect.top + rect.height / 2);
+          const dx = clientX - (rect.left + rect.width / 2);
+          const dy = clientY - (rect.top + rect.height / 2);
           const d = Math.hypot(dx, dy);
           const cl = Math.min(maxR, d);
           const nx = d > 1 ? (dx / d) * cl : 0;
           const ny = d > 1 ? (dy / d) * cl : 0;
           knob.style.transform = `translate(${nx}px, ${ny}px)`;
-          this._battle?.setTouchInput(nx / maxR, ny / maxR, 0, 0);
+          moveX = nx / maxR;
+          moveY = ny / maxR;
+          pushTouch();
+        };
+        zone.addEventListener('pointerdown', (e) => {
+          if (activeId !== null) return; // Ignore second finger
+          activeId = e.pointerId;
+          zone.setPointerCapture(e.pointerId);
+          updateStick(e.clientX, e.clientY);
+        });
+        zone.addEventListener('pointermove', (e) => {
+          if (activeId !== e.pointerId) return;
+          updateStick(e.clientX, e.clientY);
         });
         const release = (e: PointerEvent) => {
           if (activeId !== e.pointerId) return;
           activeId = null;
           knob.style.transform = 'translate(0,0)';
-          this._battle?.setTouchInput(0, 0, 0, 0);
+          moveX = 0;
+          moveY = 0;
+          pushTouch();
         };
         zone.addEventListener('pointerup', release);
         zone.addEventListener('pointercancel', release);
+        zone.addEventListener('lostpointercapture', release);
       }
     }
   }
@@ -1317,7 +1532,9 @@ export class GameApp {
     if (xpBar) xpBar.style.width = `${Math.min(100, (snap.xp / Math.max(1, snap.xpNeeded)) * 100)}%`;
 
     const wDock = byId('hud-weapons');
-    if (wDock) {
+    const weaponsSig = snap.weapons.map((w) => `${w.id}:${w.level}:${w.evolved}`).join(',');
+    if (wDock && weaponsSig !== this._lastWeaponsSig) {
+      this._lastWeaponsSig = weaponsSig;
       wDock.innerHTML = snap.weapons
         .map(
           (w) => `
@@ -1348,39 +1565,46 @@ export class GameApp {
       if (bb) bb.style.width = `${Math.max(0, (snap.baseHp / snap.baseMaxHp) * 100)}%`;
     }
 
-    // Multi-part Boss HUD
+    // Multi-part Boss HUD (diffed so DOM is only rebuilt when values change)
     const bossWrap = byId('hud-boss-wrap');
     if (bossWrap) {
       if (snap.boss) {
         const b = snap.boss;
-        bossWrap.style.display = 'block';
-        bossWrap.innerHTML = `
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-            <strong style="font-size:14px;color:#fca5a5;">
-              👾 ${b.name} ${b.paralyzed ? '⚡ 瘫痪(2.5×暴击!)' : b.shielded ? '🛡️ 护盾中(打炮塔!)' : b.phase === 2 ? '🔥 狂暴P2' : ''}
-            </strong>
-            <span style="font-size:12px;font-weight:900;">${b.hp} / ${b.maxHp}</span>
-          </div>
-          <div class="seg-bar" style="height:12px;">
-            <div class="seg-bar-fill boss" style="width:${Math.max(0, (b.hp / b.maxHp) * 100)}%"></div>
-          </div>
-          <div class="boss-parts-row">
-            ${b.parts
-              .map(
-                (pt) =>
-                  `<span class="boss-part-chip ${pt.destroyed ? 'broken' : ''}">${pt.name} ${pt.destroyed ? '已碎' : `${Math.ceil((pt.hp / pt.maxHp) * 100)}%`}</span>`
-              )
-              .join('')}
-          </div>
-        `;
-      } else {
+        const bossSig = `${b.name}|${b.hp}|${b.paralyzed}|${b.shielded}|${b.phase}|${b.parts.map((p) => `${p.destroyed}:${p.hp}`).join(',')}`;
+        if (bossSig !== this._lastBossSig) {
+          this._lastBossSig = bossSig;
+          bossWrap.style.display = 'block';
+          bossWrap.innerHTML = `
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+              <strong style="font-size:14px;color:#fca5a5;">
+                👾 ${b.name} ${b.paralyzed ? '⚡ 瘫痪(2.5×暴击!)' : b.shielded ? '🛡️ 护盾中(打炮塔!)' : b.phase === 2 ? '🔥 狂暴P2' : ''}
+              </strong>
+              <span style="font-size:12px;font-weight:900;">${b.hp} / ${b.maxHp}</span>
+            </div>
+            <div class="seg-bar" style="height:12px;">
+              <div class="seg-bar-fill boss" style="width:${Math.max(0, (b.hp / b.maxHp) * 100)}%"></div>
+            </div>
+            <div class="boss-parts-row">
+              ${b.parts
+                .map(
+                  (pt) =>
+                    `<span class="boss-part-chip ${pt.destroyed ? 'broken' : ''}">${pt.name} ${pt.destroyed ? '已碎' : `${Math.ceil((pt.hp / pt.maxHp) * 100)}%`}</span>`
+                )
+                .join('')}
+            </div>
+          `;
+        }
+      } else if (this._lastBossSig !== '') {
+        this._lastBossSig = '';
         bossWrap.style.display = 'none';
       }
     }
 
     // 3-Star Live Checklist
     const starsLive = byId('hud-stars-live');
-    if (starsLive) {
+    const starsSig = snap.starLive.map((s) => (s.met ? '1' : '0')).join('');
+    if (starsLive && starsSig !== this._lastStarsSig) {
+      this._lastStarsSig = starsSig;
       starsLive.innerHTML = snap.starLive
         .map(
           (s) =>
@@ -1389,7 +1613,9 @@ export class GameApp {
         .join('');
     }
     const statsMini = byId('hud-stats-mini');
-    if (statsMini) {
+    const miniSig = `${snap.kills}:${snap.parries}:${snap.bricksCollected}`;
+    if (statsMini && miniSig !== this._lastMiniSig) {
+      this._lastMiniSig = miniSig;
       statsMini.innerHTML = `<span>💥 击毁 ${snap.kills}</span><span>⚡ 弹反 ${snap.parries}</span><span>🧱 ${snap.bricksCollected}</span>`;
     }
 
@@ -1425,6 +1651,7 @@ export class GameApp {
 
   private _showBossCutIn(boss: BossBlueprint): void {
     if (!this._bossCutinRoot) return;
+    const tok = ++this._bannerToken;
     this._bossCutinRoot.innerHTML = `
       <div class="boss-cutin">
         <img src="${boss.portrait}" alt="${boss.name}" />
@@ -1436,12 +1663,13 @@ export class GameApp {
       </div>
     `;
     setTimeout(() => {
-      if (this._bossCutinRoot) this._bossCutinRoot.innerHTML = '';
+      if (this._bossCutinRoot && this._bannerToken === tok) this._bossCutinRoot.innerHTML = '';
     }, 3600);
   }
 
   private _showEvolutionBanner(title: string, desc: string, icon: string): void {
     if (!this._bossCutinRoot) return;
+    const tok = ++this._bannerToken;
     this._bossCutinRoot.innerHTML = `
       <div class="boss-cutin" style="background:linear-gradient(90deg, rgba(120,53,15,0.96), rgba(30,41,59,0.96));border-color:#fde047;">
         <img src="${icon}" alt="${title}" style="object-fit:contain;background:#0f172a;" />
@@ -1453,7 +1681,7 @@ export class GameApp {
       </div>
     `;
     setTimeout(() => {
-      if (this._bossCutinRoot) this._bossCutinRoot.innerHTML = '';
+      if (this._bossCutinRoot && this._bannerToken === tok) this._bossCutinRoot.innerHTML = '';
     }, 3400);
   }
 
@@ -1461,9 +1689,9 @@ export class GameApp {
     if (!this._modalRoot) return;
     this._rerollUsedThisLevel = false;
     const renderCards = (curOffers: RogueOffer[]) => {
-      if (!this._modalRoot) return;
+      if (!this._modalRoot || this._screen !== 'battle') return;
       this._modalRoot.innerHTML = `
-        <div class="modal-backdrop">
+        <div class="modal-backdrop" role="dialog" aria-modal="true">
           <div class="glass-panel rogue-modal">
             <div class="rarity-tag" style="background:rgba(250,204,21,0.22);color:#fde047;font-size:13px;">⬆️ 战车升级 · Lv.${level}</div>
             <h2 style="font-size:24px;font-weight:900;margin-top:6px;">选择一项 3D 积木肉鸽强化</h2>
@@ -1471,7 +1699,7 @@ export class GameApp {
               ${curOffers
                 .map(
                   (o, idx) => `
-                    <div class="rogue-card ${o.kind === 'evolution' ? 'evo' : ''}" data-pick-offer="${idx}">
+                    <div class="rogue-card ${o.kind === 'evolution' ? 'evo' : ''}" data-pick-offer="${idx}" tabindex="0" role="button">
                       ${o.tag ? `<span class="rarity-tag" style="background:${o.accent}33;color:#fff;">${o.tag}</span>` : ''}
                       <img src="${o.icon}" alt="${o.name}" />
                       <strong style="font-size:16px;color:${o.kind === 'evolution' ? '#fde047' : '#fff'};">${o.name}</strong>
@@ -1490,19 +1718,32 @@ export class GameApp {
           </div>
         </div>
       `;
-      this._modalRoot.querySelectorAll<HTMLElement>('[data-pick-offer]').forEach((el) => {
-        el.addEventListener('click', () => {
-          const chosen = curOffers[Number(el.dataset.pickOffer)];
-          if (!chosen) return;
-          if (this._modalRoot) this._modalRoot.innerHTML = '';
-          platformBridge.notifyGameplayStart();
-          this._battle?.applyRogueOffer(chosen);
+      const pickCard = (idx: number) => {
+        const chosen = curOffers[idx];
+        if (!chosen) return;
+        if (this._modalRoot) this._modalRoot.innerHTML = '';
+        platformBridge.notifyGameplayStart();
+        this._battle?.applyRogueOffer(chosen);
+      };
+      const cards = this._modalRoot.querySelectorAll<HTMLElement>('[data-pick-offer]');
+      cards.forEach((el) => {
+        el.addEventListener('click', () => pickCard(Number(el.dataset.pickOffer)));
+        el.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            pickCard(Number(el.dataset.pickOffer));
+          }
         });
       });
+      cards[0]?.focus();
       this._modalRoot.querySelector('#rogue-reroll-btn')?.addEventListener('click', async () => {
-        if (this._rerollUsedThisLevel || !this._battle) return;
+        if (this._rerollUsedThisLevel || this._adBusy || !this._battle) return;
+        const tok = this._runSessionToken;
+        this._adBusy = true;
         const ok = await platformBridge.showVoluntaryReward(VoluntaryAdPlacement.REROLL_ROGUE_SKILL);
-        if (ok) {
+        if (tok !== this._runSessionToken) return;
+        this._adBusy = false;
+        if (ok && this._battle && this._screen === 'battle') {
           this._rerollUsedThisLevel = true;
           audioManager.playGarageSnap(false);
           renderCards(this._battle.generateRogueOffers());
@@ -1515,7 +1756,7 @@ export class GameApp {
   private _showPauseModal(): void {
     if (!this._modalRoot || !this._battle) return;
     this._modalRoot.innerHTML = `
-      <div class="modal-backdrop">
+      <div class="modal-backdrop" role="dialog" aria-modal="true">
         <div class="glass-panel" style="padding:26px;width:min(380px,92vw);text-align:center;display:flex;flex-direction:column;gap:12px;">
           <h2 style="font-size:22px;font-weight:900;">⏸ 战斗已暂停</h2>
           <p style="font-size:13px;color:#cbd5e1;">当前关卡：${this._currentStage?.name || ''}</p>
@@ -1525,12 +1766,15 @@ export class GameApp {
         </div>
       </div>
     `;
-    this._modalRoot.querySelector('#pause-resume')?.addEventListener('click', () => {
+    const resumeBtn = this._modalRoot.querySelector<HTMLButtonElement>('#pause-resume');
+    resumeBtn?.focus();
+    resumeBtn?.addEventListener('click', () => {
       if (this._modalRoot) this._modalRoot.innerHTML = '';
       this._battle?.togglePause(false);
+      document.getElementById('hud-pause-btn')?.focus();
     });
     this._modalRoot.querySelector('#pause-restart')?.addEventListener('click', () => {
-      if (this._currentStage) this.launchStage(this._currentStage, this._currentStageIsUgc);
+      if (this._currentStage) this.launchStage(this._currentStage, this._currentStageIsUgc, this._isPracticeRun);
     });
     this._modalRoot.querySelector('#pause-exit')?.addEventListener('click', () => {
       this.navigate('campaign');
@@ -1538,8 +1782,60 @@ export class GameApp {
   }
 
   private _showBattleSettlement(res: BattleResult): void {
-    this._lastBattleResult = res;
-    saveManager.recordBattleResult(res, false);
+    const effectiveRes: BattleResult = this._isPracticeRun
+      ? { ...res, coinsReward: 0, crystalsReward: 0, chestEarned: null }
+      : res;
+    this._lastBattleResult = effectiveRes;
+    const passXpForRun = effectiveRes.victory ? 120 + effectiveRes.starsEarned * 40 : 45;
+    if (this._isPracticeRun) {
+      // Practice preview of locked chapter: never credits profile economy or clears
+    } else if (!this._creditedTotals) {
+      this._creditedTotals = {
+        coins: effectiveRes.coinsReward,
+        kills: effectiveRes.kills,
+        parries: effectiveRes.parries,
+        bricks: effectiveRes.bricksCollected,
+        passXp: passXpForRun,
+      };
+      saveManager.recordBattleResult(effectiveRes, false);
+    } else {
+      // Incremental delta accounting after revive (prevents double payout while preserving post-revive progress!)
+      const prev = this._creditedTotals;
+      const deltaCoins = Math.max(0, effectiveRes.coinsReward - prev.coins);
+      const deltaKills = Math.max(0, effectiveRes.kills - prev.kills);
+      const deltaParries = Math.max(0, effectiveRes.parries - prev.parries);
+      const deltaBricks = Math.max(0, effectiveRes.bricksCollected - prev.bricks);
+      const deltaPassXp = Math.max(0, passXpForRun - prev.passXp);
+      prev.coins += deltaCoins;
+      prev.kills += deltaKills;
+      prev.parries += deltaParries;
+      prev.bricks += deltaBricks;
+      prev.passXp += deltaPassXp;
+      saveManager.profile.coins += deltaCoins;
+      saveManager.profile.crystals += effectiveRes.crystalsReward;
+      saveManager.profile.totalKills += deltaKills;
+      saveManager.profile.totalParries += deltaParries;
+      saveManager.profile.totalBricksCollected += deltaBricks;
+      saveManager.profile.battlePassXP += deltaPassXp;
+      if (effectiveRes.victory && effectiveRes.chestEarned) {
+        saveManager.profile.chestInventory[effectiveRes.chestEarned] =
+          (saveManager.profile.chestInventory[effectiveRes.chestEarned] || 0) + 1;
+      }
+      if (effectiveRes.victory && !effectiveRes.isUgc) {
+        const rec = saveManager.profile.stageRecords[effectiveRes.stageId];
+        saveManager.profile.stageRecords[effectiveRes.stageId] = {
+          stars: Math.max(rec?.stars ?? 0, effectiveRes.starsEarned),
+          bestTimeSec: rec ? Math.min(rec.bestTimeSec, effectiveRes.elapsedSec) : effectiveRes.elapsedSec,
+          bestCombo: Math.max(rec?.bestCombo ?? 0, effectiveRes.maxCombo),
+          clears: (rec?.clears ?? 0) + 1,
+        };
+      }
+      saveManager.save();
+    }
+    if (res.victory && res.seed !== undefined) {
+      const score = res.kills * 100 + res.parries * 350 + res.maxCombo * 25 + res.starsEarned * 1000;
+      saveManager.recordSeedBest(`seed_${res.seed}`, score, res.elapsedSec, res.starsEarned);
+    }
     if (!this._modalRoot) return;
 
     const currentIdx = ALL_STAGES.findIndex((s) => s.id === res.stageId);
@@ -1608,36 +1904,58 @@ export class GameApp {
                   : `<button class="brick-btn" id="settle-map-btn">🗺️ 返回章节地图</button>`
               }
             </div>
-            <button class="brick-btn slate sm" id="settle-home-btn">🏠 返回积木大厅 / 开启宝箱</button>
+              <button class="brick-btn slate sm" id="settle-share-btn">📋 复制战报炫耀卡片${res.seed !== undefined ? ' · 挑战种子' : ''}</button>
+              <button class="brick-btn slate sm" id="settle-home-btn">🏠 返回积木大厅 / 开启宝箱</button>
+            </div>
           </div>
         </div>
-      </div>
-    `;
+      `;
 
     this._modalRoot.querySelector('#settle-revive-btn')?.addEventListener('click', async () => {
+      if (this._adBusy || !this._battle) return;
+      const tok = this._runSessionToken;
+      this._adBusy = true;
       const ok = await platformBridge.showVoluntaryReward(VoluntaryAdPlacement.REVIVE_REBUILD);
-      if (ok && this._battle) {
+      if (tok !== this._runSessionToken) return;
+      this._adBusy = false;
+      if (ok && this._battle && this._screen === 'battle') {
         if (this._modalRoot) this._modalRoot.innerHTML = '';
         this._battle.reviveHeroRebuild();
       }
     });
 
     this._modalRoot.querySelector('#settle-double-btn')?.addEventListener('click', async (e) => {
-      if (this._doubledClaimed || !this._lastBattleResult) return;
+      const btnEl = e.currentTarget as HTMLButtonElement | null;
+      const snapshot = this._lastBattleResult;
+      const tok = this._runSessionToken;
+      if (this._doubledClaimed || this._adBusy || !snapshot || this._isPracticeRun) return;
+      this._adBusy = true;
       const ok = await platformBridge.showVoluntaryReward(VoluntaryAdPlacement.DOUBLE_BRICK_LOOT);
+      if (tok !== this._runSessionToken) return;
+      this._adBusy = false;
       if (ok) {
         this._doubledClaimed = true;
-        saveManager.grantDoubleBonus(this._lastBattleResult.coinsReward);
+        saveManager.grantDoubleBonus(snapshot.coinsReward);
         audioManager.playFanfare('chest');
         const cEl = document.getElementById('settle-coins');
-        if (cEl) cEl.textContent = `🧱 +${this._lastBattleResult.coinsReward * 2} 积木币 (已翻倍!)`;
-        (e.currentTarget as HTMLButtonElement).disabled = true;
-        (e.currentTarget as HTMLButtonElement).textContent = '✓ 已领取双倍奖励';
+        if (cEl) cEl.textContent = `🧱 +${snapshot.coinsReward * 2} 积木币 (已翻倍!)`;
+        if (btnEl) {
+          btnEl.disabled = true;
+          btnEl.textContent = '✓ 已领取双倍奖励';
+        }
       }
     });
 
+    this._modalRoot.querySelector('#settle-share-btn')?.addEventListener('click', async () => {
+      const evos = res.evolutionsAwakened.length > 0 ? ` · 超武[${res.evolutionsAwakened.join('/')}]` : '';
+      const seedTxt = res.seed !== undefined ? ` · 种子#${res.seed.toString(36).toUpperCase()}` : '';
+      const report = `【积木小队 Block Squad 战报】${res.stageName} ${res.victory ? `★${res.starsEarned}通关` : '惜败'}｜用时 ${res.elapsedSec}s｜击毁 ${res.kills}｜完美弹反 ${res.parries}｜最高连击 ${res.maxCombo}${evos}${seedTxt}`;
+      await platformBridge.copyText(report);
+      this.showToast('战报炫耀卡片已复制到剪贴板！', 'gold');
+    });
+
     this._modalRoot.querySelector('#settle-retry-btn')?.addEventListener('click', () => {
-      if (this._currentStage) this.launchStage(this._currentStage, this._currentStageIsUgc);
+      if (this._currentStage) this.launchStage(this._currentStage, this._currentStageIsUgc, this._isPracticeRun);
     });
     this._modalRoot.querySelector('#settle-next-btn')?.addEventListener('click', () => {
       if (nextStage) this.launchStage(nextStage, false);

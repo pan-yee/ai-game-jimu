@@ -26,6 +26,7 @@ import {
   buildHeroTankRig,
   createPlasticMaterial,
   createStuddedBrick,
+  disposeObject3D,
   EnemyMeshRig,
   HeroTankRig,
 } from './BrickFactory';
@@ -50,6 +51,7 @@ interface Projectile {
   isRail?: boolean;
   ownerEnemyId?: number;
   hitIds: Set<number>;
+  hitHazards: Set<number>;
 }
 
 interface LaserBeamFx {
@@ -88,6 +90,8 @@ interface BossPartState {
   flashTimer: number;
   localOffset: THREE.Vector3;
   hitRadius: number;
+  halfW: number;
+  halfD: number;
 }
 
 interface BossEntity {
@@ -148,6 +152,7 @@ export interface BattleCallbacks {
   onBossIntro: (boss: BossBlueprint) => void;
   onEvolutionAwakened: (title: string, desc: string, icon: string) => void;
   onToast: (msg: string, tone?: 'gold' | 'cyan' | 'red' | 'green') => void;
+  onPauseToggle?: (paused: boolean) => void;
   onBattleEnd: (result: BattleResult) => void;
 }
 
@@ -205,6 +210,7 @@ export class BattleEngine {
 
   // Base Core (for defense stages)
   private _baseCoreMesh: { group: THREE.Group; beacon: THREE.Mesh; ring: THREE.Mesh } | null = null;
+  private _corePos = new THREE.Vector3(0, 0, 0);
   private _baseHp = 500;
   private _baseMaxHp = 500;
 
@@ -215,10 +221,13 @@ export class BattleEngine {
   private _shieldDuration = 1.6;
   private _shieldMaxCd = 5.5;
   private readonly _parryWindow = 0.25;
+  private _parriedThisShield = false;
 
   // Roguelike progression
   private _level = 1;
   private _xp = 0;
+  private _pendingXpQueue = 0;
+  private _levelUpPending = false;
   private _weapons = new Map<WeaponId, number>();
   private _passives = new Map<PassiveId, number>();
   private _evolutions = new Set<EvolutionId>();
@@ -254,6 +263,7 @@ export class BattleEngine {
 
   // Combat stats & 3-star tracking
   private _elapsedSec = 0;
+  private _realElapsedSec = 0;
   private _kills = 0;
   private _parries = 0;
   private _combo = 0;
@@ -263,6 +273,12 @@ export class BattleEngine {
   private _lavaHits = 0;
   private _usedRevive = false;
   private _reviveAvailable = true;
+  private _pendingBarrelChain: Array<{ hazard: ArenaHazardEntity; delay: number }> = [];
+  private _rngState = 0;
+  private _useSeededRng = false;
+  private _crystalAtkBonus = 0;
+  private _crystalArmorBonus = 0;
+  private _crystalGreedMult = 1;
 
   // Juice: Hitstop, Camera Trauma, Dynamic Zoom, Tread timer
   private _hitstopTimer = 0;
@@ -289,10 +305,14 @@ export class BattleEngine {
   private _paused = false;
   private _ended = false;
   private _disposed = false;
+  private _needsStaticRender = true;
   private _sharedBulletGeo = new THREE.SphereGeometry(0.26, 8, 8);
+  private _sharedEnemyOrbGeo = new THREE.OctahedronGeometry(0.3, 0);
   private _sharedRailGeo = new THREE.BoxGeometry(0.28, 0.24, 1.45);
   private _waveClearDelay = 0;
   private _pendingNextWave = false;
+  private _pendingVictory = false;
+  private _victoryDelay = 0;
 
   constructor(opts: {
     container: HTMLElement;
@@ -308,6 +328,7 @@ export class BattleEngine {
     screenShake: boolean;
     isFirstClear: boolean;
     isUgc: boolean;
+    crystalBoosts?: { atkLv: number; armorLv: number; greedLv: number };
     callbacks: BattleCallbacks;
   }) {
     this._container = opts.container;
@@ -323,6 +344,15 @@ export class BattleEngine {
     this._isFirstClear = opts.isFirstClear;
     this._isUgc = opts.isUgc;
     this._callbacks = opts.callbacks;
+    if (opts.stage.seed !== undefined) {
+      this._rngState = opts.stage.seed >>> 0;
+      this._useSeededRng = true;
+    }
+    if (opts.crystalBoosts) {
+      this._crystalAtkBonus = (opts.crystalBoosts.atkLv || 0) * 3;
+      this._crystalArmorBonus = (opts.crystalBoosts.armorLv || 0) * 15;
+      this._crystalGreedMult = 1 + (opts.crystalBoosts.greedLv || 0) * 0.05;
+    }
 
     this._scene = new THREE.Scene();
     const w = window.innerWidth;
@@ -342,7 +372,7 @@ export class BattleEngine {
     this._container.innerHTML = '';
     this._container.appendChild(this._renderer.domElement);
 
-    this._particles = new BrickParticlePool(this._scene);
+    this._particles = new BrickParticlePool(this._scene, () => this._rand());
     this._setupScene();
     this._initHeroAndWeapons();
     this._bindEvents();
@@ -371,7 +401,8 @@ export class BattleEngine {
     const sun = new THREE.DirectionalLight(this._biome.sunColor, this._biome.sunIntensity);
     sun.position.set(16, 28, 14);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    const shadowSize = this._renderer.getPixelRatio() > 1.3 ? 1536 : 512;
+    sun.shadow.mapSize.set(shadowSize, shadowSize);
     const d = this._stage.arenaHalfSize + 4;
     sun.shadow.camera.left = -d;
     sun.shadow.camera.right = d;
@@ -388,8 +419,13 @@ export class BattleEngine {
 
     // Central Base Core if core defense stage
     if (this._stage.hasBaseCore) {
+      if (this._stage.coreSpawn) {
+        this._corePos.set(this._stage.coreSpawn.x, 0, this._stage.coreSpawn.z);
+      } else {
+        this._corePos.set(0, 0, 0);
+      }
       this._baseCoreMesh = buildBaseCoreMesh();
-      this._baseCoreMesh.group.position.set(0, 0, 0);
+      this._baseCoreMesh.group.position.copy(this._corePos);
       this._scene.add(this._baseCoreMesh.group);
       this._baseMaxHp = 520 + this._stage.chapterIndex * 80;
       this._baseHp = this._baseMaxHp;
@@ -597,13 +633,18 @@ export class BattleEngine {
   }
 
   private _initHeroAndWeapons(): void {
-    // Hero spawn safely south of center (never overlapping Base Core)
-    this._heroPos.set(0, 0, this._stage.hasBaseCore ? 7.8 : 6.5);
+    // Hero spawn from stage/UGC or safely south of center (never overlapping Base Core)
+    if (this._stage.heroSpawn) {
+      this._heroPos.set(this._stage.heroSpawn.x, 0, this._stage.heroSpawn.z);
+    } else {
+      this._heroPos.set(0, 0, this._stage.hasBaseCore ? 7.8 : 6.5);
+    }
+    this._clampAndCollideWorld(this._heroPos, 1.1);
     this._heroRig = buildHeroTankRig(this._skin, this._garageLayout, false);
     this._heroRig.root.position.copy(this._heroPos);
     this._scene.add(this._heroRig.root);
 
-    this._heroMaxHp = 210 + Math.round(this._buildStats.totalArmorHP * 0.45);
+    this._heroMaxHp = 210 + Math.round((this._buildStats.totalArmorHP + this._crystalArmorBonus) * 0.45);
     this._heroHp = this._heroMaxHp;
     this._dirArmor = {
       front: this._buildStats.frontArmor,
@@ -614,11 +655,8 @@ export class BattleEngine {
     this._dirArmorMax =
       this._dirArmor.front + this._dirArmor.left + this._dirArmor.right + this._dirArmor.rear;
 
-    // Starting weapons from Garage turret!
-    this._weapons.set('twin_cannon', 1);
-    if (this._buildStats.startingWeapon !== 'twin_cannon') {
-      this._weapons.set(this._buildStats.startingWeapon, 1);
-    }
+    // Starting weapon strictly matches equipped Garage turret!
+    this._weapons.set(this._buildStats.startingWeapon, 1);
 
     // Co-op P2 Wingman setup
     if (this._coopMode !== 'solo') {
@@ -649,18 +687,40 @@ export class BattleEngine {
     window.addEventListener('mouseup', this._onMouseUp);
     window.addEventListener('contextmenu', this._onContextMenu);
     window.addEventListener('resize', this._onResize);
+    window.addEventListener('blur', this._onClearInput);
+    document.addEventListener('visibilitychange', this._onVisibilityChange);
   }
 
+  private _onClearInput = () => {
+    this._keys.clear();
+    this._mouseDown = false;
+    this._touchMove.set(0, 0);
+    this._touchAim.set(0, 0);
+  };
+
+  private _onVisibilityChange = () => {
+    if (document.hidden) {
+      this._onClearInput();
+    }
+  };
+
   private _onKeyDown = (e: KeyboardEvent) => {
+    if (e.repeat) return;
     const code = e.code;
     this._keys.add(code);
     if (code === 'Space') {
-      e.preventDefault();
-      this.triggerHexShield();
+      if (!this._paused && !this._ended) {
+        e.preventDefault();
+        this.triggerHexShield();
+      }
     } else if (code === 'KeyE' || code === 'KeyQ') {
-      this.triggerCoopCombine();
+      if (!this._paused && !this._ended) {
+        this.triggerCoopCombine();
+      }
     } else if (code === 'Escape') {
-      this.togglePause();
+      if (!this._ended && !this._levelUpPending && this._callbacks.onPauseToggle) {
+        this._callbacks.onPauseToggle(!this._paused);
+      }
     }
   };
 
@@ -669,8 +729,10 @@ export class BattleEngine {
   };
 
   private _onMouseMove = (e: MouseEvent) => {
-    this._mouseNdc.x = (e.clientX / window.innerWidth) * 2 - 1;
-    this._mouseNdc.y = -(e.clientY / window.innerHeight) * 2 + 1;
+    const rect = this._renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    this._mouseNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    this._mouseNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
     this._mouseMoved = true;
   };
 
@@ -694,6 +756,7 @@ export class BattleEngine {
     this._camera.aspect = w / h;
     this._camera.updateProjectionMatrix();
     this._renderer.setSize(w, h);
+    this._needsStaticRender = true;
   };
 
   public setTouchInput(moveX: number, moveY: number, aimX: number, aimY: number): void {
@@ -706,13 +769,19 @@ export class BattleEngine {
   }
 
   public togglePause(force?: boolean): void {
-    if (this._ended) return;
+    if (this._ended || this._levelUpPending) return;
     this._paused = force !== undefined ? force : !this._paused;
+    this._needsStaticRender = true;
+    this._lastTimeMs = performance.now();
     this._emitHud();
   }
 
   public get paused(): boolean {
     return this._paused;
+  }
+
+  public get levelUpPending(): boolean {
+    return this._levelUpPending;
   }
 
   public triggerHexShield(): boolean {
@@ -729,6 +798,7 @@ export class BattleEngine {
     this._shieldCooldown = this._shieldMaxCd;
 
     const evolved = this._evolutions.has('thunder_dome_shield');
+    this._parriedThisShield = false;
     this._heroRig.hexShield.visible = true;
     this._heroRig.thunderDome.visible = evolved || this._combinerState === 'combined';
     (this._heroRig.hexShield.material as THREE.MeshBasicMaterial).color.setHex(0xfde047); // Golden 0.25s Parry flash!
@@ -740,7 +810,8 @@ export class BattleEngine {
     // Core EMP Nova or Thunder Dome Shockwave stuns nearby enemies
     if (this._buildStats.coreAbility === 'emp_nova' || evolved) {
       const dmg = this._getBaseAtk() * (evolved ? 2.4 : 1.3);
-      for (const en of this._enemies) {
+      for (let i = this._enemies.length - 1; i >= 0; i--) {
+        const en = this._enemies[i];
         if (en.pos.distanceTo(this._heroPos) <= 6.2) {
           en.stunTimer = Math.max(en.stunTimer, evolved ? 1.4 : 0.8);
           this._damageEnemy(en, dmg, 0.4, false);
@@ -778,6 +849,8 @@ export class BattleEngine {
     this._usedRevive = true;
     this._ended = false;
     this._paused = false;
+    this._pendingVictory = false;
+    this._needsStaticRender = true;
     this._heroHp = this._heroMaxHp;
     this._heroInvulnTimer = 2.8;
     if (this._stage.hasBaseCore && this._baseHp <= 0) {
@@ -785,10 +858,11 @@ export class BattleEngine {
     }
     this._combo += 5;
     this._maxCombo = Math.max(this._maxCombo, this._combo);
-    // Clear enemy projectiles & burst 15 gold bricks!
+    // Clear enemy projectiles & dispose their materials!
     for (let i = this._projectiles.length - 1; i >= 0; i--) {
       if (!this._projectiles[i].fromHero) {
         this._scene.remove(this._projectiles[i].mesh);
+        (this._projectiles[i].mesh.material as THREE.Material).dispose();
         this._projectiles.splice(i, 1);
       }
     }
@@ -827,14 +901,28 @@ export class BattleEngine {
       }
       audioManager.playGarageSnap(false);
     } else if (offer.kind === 'utility') {
-      this._heroHp = Math.min(this._heroMaxHp, this._heroHp + Math.round(this._heroMaxHp * 0.45));
-      this._particles.magnetizeAll(this._heroPos);
+      if (offer.id === 'overclock_nitro') {
+        this._nitroTimer = Math.max(this._nitroTimer, 8.0);
+        this._particles.magnetizeAll(this._heroPos);
+      } else if (offer.id === 'emergency_plating') {
+        this._heroHp = Math.min(this._heroMaxHp, this._heroHp + Math.round(this._heroMaxHp * 0.35));
+        this._shieldCooldown = 0;
+      } else {
+        this._heroHp = Math.min(this._heroMaxHp, this._heroHp + Math.round(this._heroMaxHp * 0.45));
+        this._particles.magnetizeAll(this._heroPos);
+      }
       audioManager.playFanfare('levelup');
     }
 
+    this._levelUpPending = false;
     this._updateHeroVisualEvolution();
     this._paused = false;
     this._lastTimeMs = performance.now();
+    if (this._pendingXpQueue > 0) {
+      const queued = this._pendingXpQueue;
+      this._pendingXpQueue = 0;
+      this._gainXP(queued);
+    }
     this._emitHud();
   }
 
@@ -864,6 +952,7 @@ export class BattleEngine {
 
     for (const w of Object.values(WEAPONS)) {
       const lv = this._weapons.get(w.id) || 0;
+      if (lv === 0 && this._weapons.size >= 4) continue; // Cap active weapon slots at 4 to enforce build commitment
       if (lv < w.maxLevel) {
         const pairHave = (this._passives.get(w.evolvedPassive) || 0) > 0;
         pool.push({
@@ -883,6 +972,7 @@ export class BattleEngine {
 
     for (const p of Object.values(PASSIVES)) {
       const lv = this._passives.get(p.id) || 0;
+      if (lv === 0 && this._passives.size >= 4) continue; // Cap active passive slots at 4
       if (lv < p.maxLevel) {
         const wLv = this._weapons.get(p.pairsWith) || 0;
         pool.push({
@@ -900,13 +990,17 @@ export class BattleEngine {
       }
     }
 
-    // Prioritize any ready evolution first, then shuffle remaining
+    // Prioritize any ready evolution first, then Fisher-Yates shuffle remaining
     const evolutions = pool.filter((o) => o.kind === 'evolution');
-    const rest = pool.filter((o) => o.kind !== 'evolution').sort(() => Math.random() - 0.5);
+    const rest = pool.filter((o) => o.kind !== 'evolution');
+    for (let i = rest.length - 1; i > 0; i--) {
+      const j = Math.floor(this._rand() * (i + 1));
+      [rest[i], rest[j]] = [rest[j], rest[i]];
+    }
     const chosen = [...evolutions, ...rest].slice(0, 3);
 
-    while (chosen.length < 3) {
-      chosen.push({
+    const utilityPool: RogueOffer[] = [
+      {
         kind: 'utility',
         id: 'repair_magnet',
         name: '战地纳米补给箱',
@@ -917,7 +1011,35 @@ export class BattleEngine {
         currentLevel: 1,
         nextLevel: 1,
         tag: '补给',
-      });
+      },
+      {
+        kind: 'utility',
+        id: 'overclock_nitro',
+        name: '过载氮气涡轮',
+        subtitle: '战术增益',
+        desc: '立即获得 8 秒极速过载并触发一次全场磁吸！',
+        icon: './assets/pickups/magnet.webp',
+        accent: '#38bdf8',
+        currentLevel: 1,
+        nextLevel: 1,
+        tag: '增益',
+      },
+      {
+        kind: 'utility',
+        id: 'emergency_plating',
+        name: '应急复合装甲',
+        subtitle: '护盾加固',
+        desc: '立即补充 35% 生命并重置六边盾冷却！',
+        icon: './assets/weapons/hex_shield.webp',
+        accent: '#facc15',
+        currentLevel: 1,
+        nextLevel: 1,
+        tag: '防护',
+      },
+    ];
+    for (const u of utilityPool) {
+      if (chosen.length >= 3) break;
+      if (!chosen.some((c) => c.id === u.id)) chosen.push(u);
     }
     return chosen;
   }
@@ -951,34 +1073,48 @@ export class BattleEngine {
     if (!wave) return;
 
     const half = this._stage.arenaHalfSize - 1.8;
+    const customSpawns = this._stage.enemySpawns;
+    let spawnCursor = 0;
     for (const grp of wave.enemies) {
       for (let i = 0; i < grp.count; i++) {
-        const edge = Math.floor(Math.random() * 4);
         let sx = 0;
         let sz = 0;
-        if (edge === 0) {
-          sx = (Math.random() * 2 - 1) * half;
-          sz = -half;
-        } else if (edge === 1) {
-          sx = (Math.random() * 2 - 1) * half;
-          sz = half;
-        } else if (edge === 2) {
-          sx = -half;
-          sz = (Math.random() * 2 - 1) * half;
+        if (customSpawns && customSpawns.length > 0) {
+          const sp = customSpawns[spawnCursor % customSpawns.length];
+          spawnCursor++;
+          sx = sp.x + (this._rand() - 0.5) * 1.4;
+          sz = sp.z + (this._rand() - 0.5) * 1.4;
         } else {
-          sx = half;
-          sz = (Math.random() * 2 - 1) * half;
+          const edge = Math.floor(this._rand() * 4);
+          if (edge === 0) {
+            sx = (this._rand() * 2 - 1) * half;
+            sz = -half;
+          } else if (edge === 1) {
+            sx = (this._rand() * 2 - 1) * half;
+            sz = half;
+          } else if (edge === 2) {
+            sx = -half;
+            sz = (this._rand() * 2 - 1) * half;
+          } else {
+            sx = half;
+            sz = (this._rand() * 2 - 1) * half;
+          }
         }
-        // Keep a fair spawn buffer from hero
-        if (Math.hypot(sx - this._heroPos.x, sz - this._heroPos.z) < 7.5) {
-          sz = -sz;
+        // Keep a fair spawn buffer from hero on BOTH axes (radial push if too close)
+        const hdx = sx - this._heroPos.x;
+        const hdz = sz - this._heroPos.z;
+        const hd = Math.hypot(hdx, hdz);
+        if (hd < 8.0) {
+          const ang = hd > 0.05 ? Math.atan2(hdz, hdx) : this._rand() * Math.PI * 2;
+          sx = Math.max(-half, Math.min(half, this._heroPos.x + Math.cos(ang) * 9.0));
+          sz = Math.max(-half, Math.min(half, this._heroPos.z + Math.sin(ang) * 9.0));
         }
         this._spawnEnemy(grp.type, sx, sz, grp.hpScale || 1);
       }
     }
 
     if (wave.spawnAirdrop) {
-      this._spawnPickup('airdrop', (Math.random() - 0.5) * 10, (Math.random() - 0.5) * 10);
+      this._spawnPickup('airdrop', (this._rand() - 0.5) * 10, (this._rand() - 0.5) * 10);
       this._callbacks.onToast('📦 战地空投补给箱正在降落！', 'cyan');
     }
 
@@ -1020,7 +1156,7 @@ export class BattleEngine {
       maxHp,
       armor: st.armor,
       speed: st.speed,
-      fireCd: 0.7 + Math.random() * st.fire,
+      fireCd: 0.7 + this._rand() * st.fire,
       fireInterval: st.fire,
       bulletDamage: Math.round(st.dmg * (1 + this._stage.chapterIndex * 0.12)),
       radius: st.radius,
@@ -1048,7 +1184,9 @@ export class BattleEngine {
         destroyed: false,
         flashTimer: 0,
         localOffset: new THREE.Vector3(p.offset[0], p.offset[1], p.offset[2]).multiplyScalar(bp.scale * 0.78),
-        hitRadius: Math.max(p.size[0], p.size[2]) * 0.62,
+        hitRadius: Math.max(p.size[0], p.size[2]) * 0.58 * bp.scale,
+        halfW: p.size[0] * 0.5 * bp.scale,
+        halfD: p.size[2] * 0.5 * bp.scale,
       };
     });
 
@@ -1129,7 +1267,8 @@ export class BattleEngine {
     if (this._disposed) return;
     this._rafId = requestAnimationFrame(this._loop);
 
-    const rawDt = Math.min(0.05, Math.max(0.001, (nowMs - this._lastTimeMs) / 1000));
+    const wallDt = Math.max(0.001, (nowMs - this._lastTimeMs) / 1000);
+    const rawDt = Math.min(0.05, wallDt);
     this._lastTimeMs = nowMs;
 
     if (!this._paused && !this._ended) {
@@ -1138,43 +1277,66 @@ export class BattleEngine {
         this._hitstopTimer = Math.max(0, this._hitstopTimer - rawDt);
         dt = rawDt * 0.05; // Authentic bullet-time hitstop freeze!
       }
+      this._realElapsedSec += wallDt;
       this._stepSimulation(dt, rawDt);
+      this._renderer.render(this._scene, this._camera);
+    } else if (this._needsStaticRender) {
+      this._needsStaticRender = false;
+      this._renderer.render(this._scene, this._camera);
     }
-
-    this._renderer.render(this._scene, this._camera);
   };
 
   private _stepSimulation(dt: number, rawDt: number): void {
     this._elapsedSec += dt;
 
     this._updateHero(dt);
+    if (this._ended) return;
     this._updateCoopP2(dt);
     this._updateWeapons(dt);
     this._updateEnemies(dt);
+    if (this._ended) return;
     this._updateBoss(dt);
+    if (this._ended) return;
     this._updateProjectiles(dt);
+    if (this._ended) return;
     this._updateLasers(dt);
     this._updateHazards(dt);
+    if (this._ended) return;
     this._updatePickups(dt);
     this._updateMeteors(dt);
+    if (this._ended) return;
 
     // 300-brick physical bounce & quadratic Bezier magnet tornado!
     const magnetLv = this._passives.get('magnet_coil') || 0;
     const magnetRadius = (4.4 + this._buildStats.magnetBonus) * (1 + magnetLv * 0.28);
     this._particles.update(dt, this._heroPos, magnetRadius, this._stage.arenaHalfSize, (xp, isGold) => {
       this._bricksCollected += isGold ? 3 : 1;
-      const xpBonus = 1 + magnetLv * 0.15;
-      this._gainXP(Math.round(xp * xpBonus));
+      const xpVal = Math.round(xp * (1 + magnetLv * 0.15) * this._crystalGreedMult);
+      if (!this._paused && !this._ended) {
+        this._gainXP(xpVal);
+      } else if (!this._ended) {
+        this._pendingXpQueue += xpVal;
+      }
       audioManager.playBrickPickup(isGold);
     });
+    if (this._ended || this._paused) return;
 
-    // Wave progression check
+    // Wave progression check (with 0.85s victory brick-collection window after final kill)
     if (this._enemies.length === 0 && !this._boss) {
       if (this._waveIndex + 1 >= this._stage.waves.length) {
-        this._finishBattle(true);
-        return;
-      }
-      if (!this._pendingNextWave) {
+        if (!this._pendingVictory) {
+          this._pendingVictory = true;
+          this._victoryDelay = 0.85;
+          this._particles.magnetizeAll(this._heroPos);
+        } else {
+          this._victoryDelay -= dt;
+          if (this._victoryDelay <= 0) {
+            this._pendingVictory = false;
+            this._finishBattle(true);
+            return;
+          }
+        }
+      } else if (!this._pendingNextWave) {
         this._pendingNextWave = true;
         this._waveClearDelay = 1.4;
         this._particles.magnetizeAll(this._heroPos);
@@ -1240,8 +1402,9 @@ export class BattleEngine {
         this._heroRig.root.position.y = 0;
         this._addTrauma(0.16);
         this._particles.spawnShockRing(this._heroPos, 0xfacc15, 0.6, 3.8, 0.32);
-        // Landing slam damages nearby enemies
-        for (const en of this._enemies) {
+        // Landing slam damages nearby enemies (reverse iteration safe against splice)
+        for (let i = this._enemies.length - 1; i >= 0; i--) {
+          const en = this._enemies[i];
           if (en.pos.distanceTo(this._heroPos) <= 3.6) {
             this._damageEnemy(en, this._getBaseAtk() * 1.4, 0.3, false);
           }
@@ -1494,51 +1657,53 @@ export class BattleEngine {
     const perpZ = -Math.sin(this._turretYaw);
 
     // 1. Twin Rapid Cannon -> Evolved: Storm Gatling Matrix
-    const cannonLv = this._weapons.get('twin_cannon') || 1;
-    this._weaponCds.twin_cannon -= dt;
-    if (this._weaponCds.twin_cannon <= 0) {
-      const evolved = this._evolutions.has('storm_gatling');
-      const baseCd = Math.max(0.11, (WEAPONS.twin_cannon.baseCooldown - (cannonLv - 1) * 0.032) / rateMult);
-      this._weaponCds.twin_cannon = evolved ? baseCd * 0.52 : baseCd;
-      this._cannonShotCounter++;
+    const cannonLv = this._weapons.get('twin_cannon') || 0;
+    if (cannonLv > 0) {
+      this._weaponCds.twin_cannon -= dt;
+      if (this._weaponCds.twin_cannon <= 0) {
+        const evolved = this._evolutions.has('storm_gatling');
+        const baseCd = Math.max(0.11, (WEAPONS.twin_cannon.baseCooldown - (cannonLv - 1) * 0.032) / rateMult);
+        this._weaponCds.twin_cannon = evolved ? baseCd * 0.52 : baseCd;
+        this._cannonShotCounter++;
 
-      const dmg = baseAtk * (0.95 + (cannonLv - 1) * 0.18);
-      const isMega5th = evolved && this._cannonShotCounter % 5 === 0;
-      const muzzleY = 1.1;
+        const dmg = baseAtk * (0.95 + (cannonLv - 1) * 0.18);
+        const isMega5th = evolved && this._cannonShotCounter % 5 === 0;
+        const muzzleY = 1.1;
 
-      if (isMega5th) {
-        // Piercing blue-flame mega shell!
-        const origin = new THREE.Vector3(
-          this._heroPos.x + aimX * 1.4,
-          muzzleY,
-          this._heroPos.z + aimZ * 1.4
-        );
-        this._fireHeroBolt(origin, aimX, aimZ, dmg * 2.5, 0x38bdf8, 6, 0.55, 32, true);
-        audioManager.playPlasmaShot(true);
-        this._addTrauma(0.08);
-      } else {
-        for (const side of [-0.28, 0.28]) {
+        if (isMega5th) {
+          // Piercing blue-flame mega shell!
           const origin = new THREE.Vector3(
-            this._heroPos.x + aimX * 1.35 + perpX * side,
+            this._heroPos.x + aimX * 1.4,
             muzzleY,
-            this._heroPos.z + aimZ * 1.35 + perpZ * side
+            this._heroPos.z + aimZ * 1.4
           );
-          this._fireHeroBolt(
-            origin,
-            aimX,
-            aimZ,
-            dmg * 0.62,
-            side < 0 ? 0x38bdf8 : 0xf97316,
-            crystalLv >= 3 ? 1 : 0,
-            0.25,
-            26
-          );
+          this._fireHeroBolt(origin, aimX, aimZ, dmg * 2.5, 0x38bdf8, 6, 0.55, 32, true);
+          audioManager.playPlasmaShot(true);
+          this._addTrauma(0.08);
+        } else {
+          for (const side of [-0.28, 0.28]) {
+            const origin = new THREE.Vector3(
+              this._heroPos.x + aimX * 1.35 + perpX * side,
+              muzzleY,
+              this._heroPos.z + aimZ * 1.35 + perpZ * side
+            );
+            this._fireHeroBolt(
+              origin,
+              aimX,
+              aimZ,
+              dmg * 0.62,
+              side < 0 ? 0x38bdf8 : 0xf97316,
+              crystalLv >= 3 ? 1 : 0,
+              0.25,
+              26
+            );
+          }
+          audioManager.playPlasmaShot(false);
+          this._addTrauma(0.035);
         }
-        audioManager.playPlasmaShot(false);
-        this._addTrauma(0.035);
+        this._barrelRecoil = 1.0;
+        this._chassisKick = 1.0;
       }
-      this._barrelRecoil = 1.0;
-      this._chassisKick = 1.0;
     }
 
     // 2. Prism Laser -> Evolved: Rainbow Death Net (splits into 3 refracting beams!)
@@ -1597,6 +1762,7 @@ export class BattleEngine {
           if (!p.fromHero && p.pos.distanceTo(this._heroPos) <= 3.3) {
             this._particles.spawnShockRing(p.pos, 0x4ade80, 0.2, 1.0, 0.18);
             this._scene.remove(p.mesh);
+            (p.mesh.material as THREE.Material).dispose();
             this._projectiles.splice(i, 1);
           }
         }
@@ -1683,6 +1849,7 @@ export class BattleEngine {
       isParryCounter,
       isRail,
       hitIds: new Set(),
+      hitHazards: new Set(),
     });
   }
 
@@ -1696,8 +1863,9 @@ export class BattleEngine {
     ownerEnemyId?: number
   ): void {
     const mat = new THREE.MeshBasicMaterial({ color: colorHex });
-    const mesh = new THREE.Mesh(this._sharedBulletGeo, mat);
+    const mesh = new THREE.Mesh(this._sharedEnemyOrbGeo, mat);
     mesh.scale.setScalar(1.25);
+    mesh.rotation.y = Math.atan2(dx, dz);
     mesh.position.copy(origin);
     this._scene.add(mesh);
 
@@ -1714,6 +1882,7 @@ export class BattleEngine {
       maxAge: 3.4,
       ownerEnemyId,
       hitIds: new Set(),
+      hitHazards: new Set(),
     });
   }
 
@@ -1786,12 +1955,32 @@ export class BattleEngine {
     armorPen: number,
     spawnShrapnel: boolean
   ): void {
+    // Check solid cover occlusion along the beam (rail/parry counters ignore cover)
+    let clippedDist = maxDist;
+    if (armorPen < 0.9) {
+      for (const h of this._hazards) {
+        if (h.destroyed) continue;
+        if (h.kind === 'brick_wall' || h.kind === 'steel_block' || h.kind === 'watchtower') {
+          const rx = h.pos.x - origin.x;
+          const rz = h.pos.z - origin.z;
+          const proj = rx * dirX + rz * dirZ;
+          if (proj > 0 && proj < clippedDist) {
+            const perp = Math.abs(rx * -dirZ + rz * dirX);
+            if (perp <= h.radius + width * 0.4) {
+              clippedDist = proj;
+              this._damageHazard(h, damage * 0.5);
+            }
+          }
+        }
+      }
+    }
+
     for (let i = this._enemies.length - 1; i >= 0; i--) {
       const en = this._enemies[i];
       const rx = en.pos.x - origin.x;
       const rz = en.pos.z - origin.z;
       const proj = rx * dirX + rz * dirZ;
-      if (proj < 0 || proj > maxDist) continue;
+      if (proj < 0 || proj > clippedDist) continue;
       const perp = Math.abs(rx * -dirZ + rz * dirX);
       if (perp <= en.radius + width) {
         this._damageEnemy(en, damage, armorPen, false);
@@ -1801,19 +1990,61 @@ export class BattleEngine {
       }
     }
     if (this._boss) {
-      const rx = this._boss.pos.x - origin.x;
-      const rz = this._boss.pos.z - origin.z;
-      const proj = rx * dirX + rz * dirZ;
-      if (proj >= 0 && proj <= maxDist) {
-        const perp = Math.abs(rx * -dirZ + rz * dirX);
-        if (perp <= 3.0 + width) {
-          this._damageBoss(this._boss.pos, damage, armorPen, false);
+      const boss = this._boss;
+      const cosY = Math.cos(boss.yaw);
+      const sinY = Math.sin(boss.yaw);
+      let bestProj = clippedDist + 1;
+      let hitPt: THREE.Vector3 | null = null;
+      // Check living Boss parts first so lasers hit the actual part intersected along the ray
+      for (const pt of boss.parts) {
+        if (pt.destroyed) continue;
+        const wx = boss.pos.x + pt.localOffset.x * cosY + pt.localOffset.z * sinY;
+        const wz = boss.pos.z - pt.localOffset.x * sinY + pt.localOffset.z * cosY;
+        const rx = wx - origin.x;
+        const rz = wz - origin.z;
+        const proj = rx * dirX + rz * dirZ;
+        if (proj >= 0 && proj <= clippedDist && proj < bestProj) {
+          const perp = Math.abs(rx * -dirZ + rz * dirX);
+          if (perp <= pt.hitRadius + width) {
+            bestProj = proj;
+            hitPt = new THREE.Vector3(wx, 1.2, wz);
+          }
         }
+      }
+      if (!hitPt) {
+        const rx = boss.pos.x - origin.x;
+        const rz = boss.pos.z - origin.z;
+        const proj = rx * dirX + rz * dirZ;
+        if (proj >= 0 && proj <= clippedDist) {
+          const perp = Math.abs(rx * -dirZ + rz * dirX);
+          if (perp <= 2.4 * boss.bp.scale + width) {
+            hitPt = new THREE.Vector3(origin.x + dirX * proj, 1.2, origin.z + dirZ * proj);
+          }
+        }
+      }
+      if (hitPt) {
+        this._damageBoss(hitPt, damage, armorPen, false);
       }
     }
   }
 
   private _updateEnemies(dt: number): void {
+    // Spatial hash grid (cell size 3.0m) for O(N) separation instead of O(N^2)
+    const cellSize = 3.0;
+    const grid = new Map<number, number[]>();
+    for (let idx = 0; idx < this._enemies.length; idx++) {
+      const e = this._enemies[idx];
+      const gx = Math.floor(e.pos.x / cellSize);
+      const gz = Math.floor(e.pos.z / cellSize);
+      const key = ((gx + 512) << 12) | (gz + 512);
+      let bucket = grid.get(key);
+      if (!bucket) {
+        bucket = [];
+        grid.set(key, bucket);
+      }
+      bucket.push(idx);
+    }
+
     for (let i = this._enemies.length - 1; i >= 0; i--) {
       const en = this._enemies[i];
       if (en.flashTimer > 0) {
@@ -1828,8 +2059,8 @@ export class BattleEngine {
       }
 
       // Target Base Core (in defense mode for some enemies) or Hero
-      const targetPos =
-        this._stage.hasBaseCore && en.id % 3 === 0 ? new THREE.Vector3(0, 0, 0) : this._heroPos;
+      const targetCore = this._stage.hasBaseCore && en.id % 3 === 0;
+      const targetPos = targetCore ? this._corePos : this._heroPos;
       const dx = targetPos.x - en.pos.x;
       const dz = targetPos.z - en.pos.z;
       const dist = Math.hypot(dx, dz) || 1;
@@ -1841,26 +2072,53 @@ export class BattleEngine {
           : 6.8;
 
       if (dist > desiredRange) {
-        en.pos.x += (dx / dist) * en.speed * dt;
-        en.pos.z += (dz / dist) * en.speed * dt;
+        let steerX = dx / dist;
+        let steerZ = dz / dist;
+        // Obstacle-avoidance tangent steering so enemies don't stall on cover
+        for (const h of this._hazards) {
+          if (h.destroyed) continue;
+          if (h.kind === 'brick_wall' || h.kind === 'steel_block' || h.kind === 'watchtower') {
+            const ox = en.pos.x - h.pos.x;
+            const oz = en.pos.z - h.pos.z;
+            const od = Math.hypot(ox, oz);
+            const avoidR = h.radius + en.radius + 1.1;
+            if (od > 0.01 && od < avoidR) {
+              const side = (en.id & 1) === 0 ? 1 : -1;
+              steerX += (-oz / od) * side * 0.85 + (ox / od) * 0.45;
+              steerZ += (ox / od) * side * 0.85 + (oz / od) * 0.45;
+            }
+          }
+        }
+        const sl = Math.hypot(steerX, steerZ) || 1;
+        en.pos.x += (steerX / sl) * en.speed * dt;
+        en.pos.z += (steerZ / sl) * en.speed * dt;
       } else if (en.archetype === 'flanker_green') {
         // Strafe around player
         en.pos.x += (-dz / dist) * en.speed * 0.7 * dt;
         en.pos.z += (dx / dist) * en.speed * 0.7 * dt;
       }
 
-      // Soft separation between enemies
-      for (let j = 0; j < this._enemies.length; j++) {
-        if (i === j) continue;
-        const other = this._enemies[j];
-        const sx = en.pos.x - other.pos.x;
-        const sz = en.pos.z - other.pos.z;
-        const sd = Math.hypot(sx, sz);
-        const minD = en.radius + other.radius;
-        if (sd > 0.01 && sd < minD) {
-          const push = (minD - sd) * 0.5;
-          en.pos.x += (sx / sd) * push;
-          en.pos.z += (sz / sd) * push;
+      // Neighboring cell separation
+      const egx = Math.floor(en.pos.x / cellSize);
+      const egz = Math.floor(en.pos.z / cellSize);
+      for (let ox = -1; ox <= 1; ox++) {
+        for (let oz = -1; oz <= 1; oz++) {
+          const bucket = grid.get(((egx + ox + 512) << 12) | (egz + oz + 512));
+          if (!bucket) continue;
+          for (const j of bucket) {
+            if (j === i) continue;
+            const other = this._enemies[j];
+            if (!other) continue;
+            const sx = en.pos.x - other.pos.x;
+            const sz = en.pos.z - other.pos.z;
+            const sd = Math.hypot(sx, sz);
+            const minD = en.radius + other.radius;
+            if (sd > 0.01 && sd < minD) {
+              const push = (minD - sd) * 0.45;
+              en.pos.x += (sx / sd) * push;
+              en.pos.z += (sz / sd) * push;
+            }
+          }
         }
       }
 
@@ -1871,7 +2129,7 @@ export class BattleEngine {
 
       // Suicide Bomber collision check
       if (en.archetype === 'bomber_yellow' && dist < 2.1) {
-        if (targetPos.lengthSq() < 0.1 && this._stage.hasBaseCore) {
+        if (targetCore && this._stage.hasBaseCore) {
           this._damageBaseCore(en.bulletDamage);
         } else {
           this._damageHero(en.bulletDamage, en.pos, null);
@@ -2014,7 +2272,7 @@ export class BattleEngine {
           const a = boss.spiralAngle + arm * Math.PI;
           this._fireEnemyBolt(origin, Math.sin(a), Math.cos(a), 24, 9.8, 0xef4444, boss.id);
         }
-        if (Math.random() < 0.25) {
+        if (this._rand() < 0.25) {
           this._fireEnemyBolt(origin, dx / dist, dz / dist, 28, 12.2, 0xfacc15, boss.id);
         }
       }
@@ -2035,8 +2293,9 @@ export class BattleEngine {
 
       // Hazard wall & explosive barrel collision
       if (!remove) {
-        for (const h of this._hazards) {
-          if (h.destroyed) continue;
+        for (let hIdx = 0; hIdx < this._hazards.length; hIdx++) {
+          const h = this._hazards[hIdx];
+          if (h.destroyed || p.hitHazards.has(hIdx)) continue;
           if (
             h.kind === 'brick_wall' ||
             h.kind === 'steel_block' ||
@@ -2048,6 +2307,7 @@ export class BattleEngine {
           ) {
             const d = Math.hypot(p.pos.x - h.pos.x, p.pos.z - h.pos.z);
             if (d <= h.radius + p.radius) {
+              p.hitHazards.add(hIdx);
               if (p.fromHero) {
                 this._damageHazard(h, p.damage);
               } else if (h.kind === 'brick_wall') {
@@ -2085,18 +2345,21 @@ export class BattleEngine {
           }
         }
 
-        // Hit Chapter Boss (checks individual destructible parts first!)
+        // Hit Chapter Boss (broad phase spans outer scaled parts; individual part check runs inside _damageBoss)
         if (!remove && this._boss && !p.hitIds.has(this._boss.id)) {
           const boss = this._boss;
+          const broadR = Math.max(3.6, 3.2 * boss.bp.scale + 2.0);
           const distBoss = Math.hypot(p.pos.x - boss.pos.x, p.pos.z - boss.pos.z);
-          if (distBoss <= 3.6 + p.radius) {
-            p.hitIds.add(boss.id);
-            this._damageBoss(p.pos, p.damage, p.armorPen, !!p.isParryCounter);
-            if (p.isCluster) {
-              this._detonateCluster(p.pos, p.damage);
+          if (distBoss <= broadR + p.radius) {
+            const hitLanded = this._damageBoss(p.pos, p.damage, p.armorPen, !!p.isParryCounter);
+            if (hitLanded) {
+              p.hitIds.add(boss.id);
+              if (p.isCluster) {
+                this._detonateCluster(p.pos, p.damage);
+              }
+              if (p.pierce > 0) p.pierce--;
+              else remove = true;
             }
-            if (p.pierce > 0) p.pierce--;
-            else remove = true;
           }
         }
       } else if (!remove && !p.fromHero) {
@@ -2107,7 +2370,7 @@ export class BattleEngine {
           this._onHeroHitByProjectile(p);
           remove = true;
         } else if (this._stage.hasBaseCore) {
-          const dBase = Math.hypot(p.pos.x, p.pos.z);
+          const dBase = Math.hypot(p.pos.x - this._corePos.x, p.pos.z - this._corePos.z);
           if (dBase <= 1.75 + p.radius) {
             this._damageBaseCore(p.damage);
             remove = true;
@@ -2168,22 +2431,23 @@ export class BattleEngine {
     if (this._shieldActive) {
       if (this._shieldElapsed <= this._parryWindow) {
         // ============================================================
-        // GOLDEN 0.25s PERFECT PARRY!
-        // D_parry = (D_enemy * 3.5 + 1.8 * A_atk) * 100% True Armor Pen
+        // GOLDEN 0.25s PERFECT PARRY! (Cap cooldown refund & parry credit to once per shield press)
         // ============================================================
         const parryDmg = Math.round(p.damage * 3.5 + 1.8 * this._getBaseAtk());
-        this._shieldCooldown *= 0.4; // Refund 60% shield cooldown!
-        this._parries++;
-        this._combo += 5;
-        this._maxCombo = Math.max(this._maxCombo, this._combo);
-        this._addSynergy(28);
-
-        this._hitstopTimer = Math.max(this._hitstopTimer, 0.09);
-        this._addTrauma(0.35);
-        audioManager.playPerfectParry();
-        this._particles.spawnShockRing(this._heroPos, 0xfde047, 0.9, 6.2, 0.42);
-        this._particles.spawnBrickExplosion(this._heroPos, 15, true, this._skin.fxPalette);
-        this._spawnFloatingText(this._heroPos, `⚡ 完美弹反! ${parryDmg}`, '#fde047', true);
+        if (!this._parriedThisShield) {
+          this._parriedThisShield = true;
+          this._shieldCooldown *= 0.4; // Refund 60% shield cooldown once per parry activation
+          this._parries++;
+          this._combo += 5;
+          this._maxCombo = Math.max(this._maxCombo, this._combo);
+          this._addSynergy(28);
+          this._hitstopTimer = Math.max(this._hitstopTimer, 0.09);
+          this._addTrauma(0.35);
+          audioManager.playPerfectParry();
+          this._particles.spawnShockRing(this._heroPos, 0xfde047, 0.9, 6.2, 0.42);
+          this._particles.spawnBrickExplosion(this._heroPos, 15, true, this._skin.fxPalette);
+          this._spawnFloatingText(this._heroPos, `⚡ 完美弹反! ${parryDmg}`, '#fde047', true);
+        }
 
         // Fire golden piercing counter-laser straight back at attacker!
         const revLen = Math.hypot(p.vel.x, p.vel.z) || 1;
@@ -2219,7 +2483,8 @@ export class BattleEngine {
         this._particles.spawnShockRing(p.pos, 0x22d3ee, 0.3, 1.6, 0.2);
         audioManager.playGarageSnap(false);
         if (this._evolutions.has('thunder_dome_shield')) {
-          for (const en of this._enemies) {
+          for (let i = this._enemies.length - 1; i >= 0; i--) {
+            const en = this._enemies[i];
             if (en.pos.distanceTo(this._heroPos) <= 5.8) {
               en.stunTimer = 1.2;
               this._damageEnemy(en, this._getBaseAtk() * 1.1, 0.4, false);
@@ -2289,9 +2554,9 @@ export class BattleEngine {
     if (!this._stage.hasBaseCore || this._ended) return;
     this._baseHp = Math.max(0, this._baseHp - dmg);
     this._addTrauma(0.18);
-    this._particles.spawnShockRing(new THREE.Vector3(0, 0.2, 0), 0xef4444, 0.8, 3.2, 0.3);
+    this._particles.spawnShockRing(this._corePos.clone().setY(0.2), 0xef4444, 0.8, 3.2, 0.3);
     if (this._baseHp <= 0) {
-      this._particles.spawnBrickExplosion(new THREE.Vector3(0, 1, 0), 45, false, [0xef4444, 0xf8fafc, 0xfacc15]);
+      this._particles.spawnBrickExplosion(this._corePos.clone().setY(1), 45, false, [0xef4444, 0xf8fafc, 0xfacc15]);
       audioManager.playBrickExplosion('boss');
       this._finishBattle(false);
     }
@@ -2344,6 +2609,7 @@ export class BattleEngine {
     if (idx === -1) return;
     this._enemies.splice(idx, 1);
     this._scene.remove(en.rig.root);
+    disposeObject3D(en.rig.root);
 
     this._kills++;
     if (fromBarrel) this._barrelKills++;
@@ -2354,7 +2620,7 @@ export class BattleEngine {
     this._addTrauma(en.isElite ? 0.24 : 0.14);
     this._particles.spawnBrickExplosion(
       en.pos,
-      en.isElite ? 34 : 18 + Math.floor(Math.random() * 10),
+      en.isElite ? 34 : 18 + Math.floor(this._rand() * 10),
       en.isElite,
       this._skin.fxPalette
     );
@@ -2365,9 +2631,9 @@ export class BattleEngine {
     // Elites drop Golden Evolution Blueprint / Medkit / Magnet!
     if (en.isElite) {
       this._spawnPickup('blueprint', en.pos.x, en.pos.z);
-    } else if (Math.random() < 0.085) {
+    } else if (this._rand() < 0.085) {
       const kinds: PickupEntity['kind'][] = ['medkit', 'magnet', 'nitro'];
-      this._spawnPickup(kinds[Math.floor(Math.random() * kinds.length)], en.pos.x, en.pos.z);
+      this._spawnPickup(kinds[Math.floor(this._rand() * kinds.length)], en.pos.x, en.pos.z);
     }
   }
 
@@ -2376,31 +2642,31 @@ export class BattleEngine {
     rawAtk: number,
     armorPen: number,
     isTrueParry: boolean
-  ): void {
+  ): boolean {
     const boss = this._boss;
-    if (!boss) return;
+    if (!boss) return false;
 
-    // 1. Check if hit landed near a surviving destructible part!
+    // 1. Check if hit landed on any surviving destructible part's oriented scaled box
     let hitPartIdx = -1;
-    let bestDist = 2.6;
+    let bestDist = Infinity;
     const cosY = Math.cos(boss.yaw);
     const sinY = Math.sin(boss.yaw);
+    const dxWorld = hitWorldPos.x - boss.pos.x;
+    const dzWorld = hitWorldPos.z - boss.pos.z;
+    const localHitX = dxWorld * cosY - dzWorld * sinY;
+    const localHitZ = dxWorld * sinY + dzWorld * cosY;
     boss.parts.forEach((p, idx) => {
       if (p.destroyed) return;
-      const wx = boss.pos.x + p.localOffset.x * cosY + p.localOffset.z * sinY;
-      const wz = boss.pos.z - p.localOffset.x * sinY + p.localOffset.z * cosY;
-      const d = Math.hypot(hitWorldPos.x - wx, hitWorldPos.z - wz);
-      if (d < p.hitRadius + 1.15 && d < bestDist) {
-        bestDist = d;
-        hitPartIdx = idx;
+      const ox = Math.abs(localHitX - p.localOffset.x);
+      const oz = Math.abs(localHitZ - p.localOffset.z);
+      if (ox <= p.halfW + 0.45 && oz <= p.halfD + 0.45) {
+        const d = ox + oz;
+        if (d < bestDist) {
+          bestDist = d;
+          hitPartIdx = idx;
+        }
       }
     });
-
-    // If Mothership invulnerable shield turrets remain, redirect hits to a living shield turret
-    const livingTurretIdx = boss.parts.findIndex((p) => !p.destroyed && p.role === 'shield_turret');
-    if (livingTurretIdx !== -1 && hitPartIdx === -1) {
-      hitPartIdx = livingTurretIdx;
-    }
 
     if (hitPartIdx !== -1) {
       const part = boss.parts[hitPartIdx];
@@ -2417,10 +2683,23 @@ export class BattleEngine {
       if (part.hp <= 0) {
         this._shatterBossPart(boss, hitPartIdx);
       }
-      return;
+      return true;
     }
 
-    // 2. Direct hit to Boss Core!
+    // 2. Check if hit actually landed on Boss Core hull
+    const coreRadius = 2.4 * boss.bp.scale + 0.4;
+    if (Math.hypot(hitWorldPos.x - boss.pos.x, hitWorldPos.z - boss.pos.z) > coreRadius) {
+      return false;
+    }
+
+    // If Mothership shield turrets remain, Core has an invulnerable forcefield until turrets are destroyed!
+    const hasShieldTurret = boss.parts.some((p) => !p.destroyed && p.role === 'shield_turret');
+    if (hasShieldTurret && !isTrueParry) {
+      this._particles.spawnShockRing(hitWorldPos, 0xa855f7, 0.3, 1.8, 0.22);
+      this._spawnFloatingText(hitWorldPos, '🛡️ 免疫(先打浮游炮塔)', '#c084fc', false);
+      return true;
+    }
+
     const hasActivePlow = boss.parts.some((p) => !p.destroyed && p.role === 'armor_plow');
     const plowMit = hasActivePlow && !isTrueParry ? 0.25 : 1.0;
     const weakMult = boss.paralyzedTimer > 0 ? 2.5 : hasActivePlow ? 1.0 : 1.35;
@@ -2446,6 +2725,7 @@ export class BattleEngine {
     if (boss.hp <= 0) {
       this._explodeBoss(boss);
     }
+    return true;
   }
 
   private _shatterBossPart(boss: BossEntity, idx: number): void {
@@ -2492,6 +2772,7 @@ export class BattleEngine {
   private _explodeBoss(boss: BossEntity): void {
     const wp = boss.pos.clone();
     this._scene.remove(boss.rig.root);
+    disposeObject3D(boss.rig.root);
     this._boss = null;
     this._kills++;
 
@@ -2637,6 +2918,16 @@ export class BattleEngine {
         h.activeVisual.rotation.y += dt * 2.5;
       }
     }
+
+    // Simulation-time domino barrel chain queue (respects pause & hitstop!)
+    for (let i = this._pendingBarrelChain.length - 1; i >= 0; i--) {
+      const item = this._pendingBarrelChain[i];
+      item.delay -= dt;
+      if (item.delay <= 0) {
+        this._pendingBarrelChain.splice(i, 1);
+        this._detonateBarrelHazard(item.hazard);
+      }
+    }
   }
 
   private _damageHazard(h: ArenaHazardEntity, dmg: number): void {
@@ -2691,13 +2982,11 @@ export class BattleEngine {
       this._damageBoss(h.pos, 240, 1.0, true);
     }
 
-    // 0.08s domino cascade to neighboring barrels!
+    // 0.08s domino cascade to neighboring barrels (simulation-time queue)
     for (const other of this._hazards) {
       if (other !== h && !other.destroyed && (other.kind === 'explosive_barrel' || other.kind === 'sea_mine')) {
         if (other.pos.distanceTo(h.pos) <= r + 0.6) {
-          setTimeout(() => {
-            if (!this._disposed && !this._ended) this._detonateBarrelHazard(other);
-          }, 80);
+          this._pendingBarrelChain.push({ hazard: other, delay: 0.08 });
         }
       }
     }
@@ -2718,6 +3007,7 @@ export class BattleEngine {
       if (pk.fallY <= 0.4 && pk.pos.distanceTo(this._heroPos) <= 2.2) {
         this._collectPickup(pk);
         this._scene.remove(pk.mesh);
+        disposeObject3D(pk.mesh);
         this._pickups.splice(i, 1);
       }
     }
@@ -2761,8 +3051,8 @@ export class BattleEngine {
       this._meteorSpawnTimer -= dt;
       if (this._meteorSpawnTimer <= 0) {
         this._meteorSpawnTimer = 5.2;
-        const tx = this._heroPos.x + (Math.random() - 0.5) * 8;
-        const tz = this._heroPos.z + (Math.random() - 0.5) * 8;
+        const tx = this._heroPos.x + (this._rand() - 0.5) * 8;
+        const tz = this._heroPos.z + (this._rand() - 0.5) * 8;
         const warnMesh = new THREE.Mesh(
           new THREE.RingGeometry(0.4, 2.8, 24),
           new THREE.MeshBasicMaterial({
@@ -2837,11 +3127,13 @@ export class BattleEngine {
     pos.z = Math.max(-lim, Math.min(lim, pos.z));
 
     if (this._stage.hasBaseCore) {
-      const d = Math.hypot(pos.x, pos.z);
+      const dx = pos.x - this._corePos.x;
+      const dz = pos.z - this._corePos.z;
+      const d = Math.hypot(dx, dz);
       const minD = 1.85 + radius;
       if (d < minD && d > 0.001) {
-        pos.x = (pos.x / d) * minD;
-        pos.z = (pos.z / d) * minD;
+        pos.x = this._corePos.x + (dx / d) * minD;
+        pos.z = this._corePos.z + (dz / d) * minD;
       }
     }
 
@@ -2918,8 +3210,16 @@ export class BattleEngine {
     return best;
   }
 
+  private _rand(): number {
+    if (!this._useSeededRng) return Math.random();
+    let t = (this._rngState += 0x6d2b79f5);
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+
   private _getBaseAtk(): number {
-    return 32 + this._buildStats.atkBonus + (this._level - 1) * 3.5;
+    return 32 + this._buildStats.atkBonus + this._crystalAtkBonus + (this._level - 1) * 3.5;
   }
 
   /** E(L) = round(12 * L^1.55 + 8 * L) from Gemini context */
@@ -2934,6 +3234,8 @@ export class BattleEngine {
       this._xp -= needed;
       this._level++;
       this._paused = true;
+      this._levelUpPending = true;
+      this._needsStaticRender = true;
       audioManager.playFanfare('levelup');
       this._particles.spawnShockRing(this._heroPos, 0xfacc15, 0.5, 4.8, 0.45);
       const offers = this.generateRogueOffers();
@@ -2968,7 +3270,7 @@ export class BattleEngine {
       case 'hero_hp_pct':
         return (this._heroHp / this._heroMaxHp) * 100 >= c.threshold;
       case 'time_under':
-        return this._elapsedSec <= c.threshold;
+        return this._realElapsedSec <= c.threshold;
       case 'parries_at_least':
         return this._parries >= c.threshold;
       case 'barrel_kills':
@@ -3011,7 +3313,7 @@ export class BattleEngine {
       stageId: this._stage.id,
       stageName: this._stage.name,
       victory,
-      elapsedSec: Math.round(this._elapsedSec),
+      elapsedSec: Math.round(this._realElapsedSec),
       starsEarned,
       starResults,
       kills: this._kills,
@@ -3025,6 +3327,7 @@ export class BattleEngine {
       chestEarned: victory ? (this._isFirstClear ? this._stage.firstClearChest : starsEarned === 3 ? 'blue' : 'wood') : null,
       isFirstClear: this._isFirstClear,
       isUgc: this._isUgc,
+      seed: this._stage.seed,
     });
   }
 
@@ -3152,6 +3455,7 @@ export class BattleEngine {
         ...this.getSnapshot(),
         heroPos: [Number(this._heroPos.x.toFixed(2)), Number(this._heroPos.z.toFixed(2))],
         activeBricks: this._particles.activeBrickCount,
+        gpuMemory: { ...this._renderer.info.memory },
       }),
       triggerParryShield: () => this.triggerHexShield(),
       summonBossNow: () => {
@@ -3177,11 +3481,33 @@ export class BattleEngine {
     window.removeEventListener('mouseup', this._onMouseUp);
     window.removeEventListener('contextmenu', this._onContextMenu);
     window.removeEventListener('resize', this._onResize);
+    window.removeEventListener('blur', this._onClearInput);
+    document.removeEventListener('visibilitychange', this._onVisibilityChange);
     this._vignetteEl.classList.remove('danger-active');
     audioManager.setLowHpTension(false);
     this._particles.dispose();
+    this._scene.traverse((obj) => {
+      const dl = obj as THREE.DirectionalLight;
+      if (dl.isDirectionalLight && dl.shadow?.map) {
+        dl.shadow.map.dispose();
+      }
+    });
+    disposeObject3D(this._scene);
     this._sharedBulletGeo.dispose();
+    this._sharedEnemyOrbGeo.dispose();
     this._sharedRailGeo.dispose();
+    this._enemies.length = 0;
+    this._projectiles.length = 0;
+    this._lasers.length = 0;
+    this._pickups.length = 0;
+    this._meteors.length = 0;
+    this._hazards.length = 0;
+    this._pendingBarrelChain.length = 0;
+    this._boss = null;
+    const g = window as unknown as Record<string, unknown>;
+    if (g.__OHMYGAME_PLAYTEST__) {
+      delete g.__OHMYGAME_PLAYTEST__;
+    }
     this._renderer.dispose();
     this._damageLayer.innerHTML = '';
   }
