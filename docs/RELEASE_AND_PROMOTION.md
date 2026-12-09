@@ -2,7 +2,7 @@
 
 > 参照《喵塔叠叠乐》多平台商业发布体系构建，完整集成 **OhMyGame Studio (`Lyria 3.5`)** 三首原创商业配乐、**Three.js 高光 ABS 凸点积木 3D 渲染**、**5×5 自由拼装车库**、**0.25s 黄金六边盾弹反**、**300 颗粒贝塞尔磁吸龙卷风**、**六大章节 18 关多部位可拆解 Boss**、**双人磁吸合体** 与 **积木工坊 UGC**。
 >
-> - **在线秒玩（四端在线）**：**[itch.io](https://pan-yee.itch.io/block-squad)** · **[GitHub Pages](https://pan-yee.github.io/ai-game-jimu/)** · **[Netlify](https://jimu-panyee.netlify.app/)** · **[Cloudflare Pages](https://ai-game-jimu.pages.dev/)**
+> - **在线秒玩（五端在线）**：**[itch.io](https://pan-yee.itch.io/block-squad)** · **[Game Jolt](https://gamejolt.com/games/block-squad/1127738)** · **[GitHub Pages](https://pan-yee.github.io/ai-game-jimu/)** · **[Cloudflare Pages](https://ai-game-jimu.pages.dev/)** · **[Netlify](https://jimu-panyee.netlify.app/)**
 > - **源码仓库与全端 Release 包**：**[GitHub Repository](https://github.com/pan-yee/ai-game-jimu)** · **[GitHub Release v1.0.0](https://github.com/pan-yee/ai-game-jimu/releases/tag/v1.0.0)**
 > - **配套宣发文档**：**[海内外一键推广文案包](SOCIAL_PROMO_KIT.md)** · **[版本日志](../CHANGELOG.md)**
 
@@ -13,15 +13,15 @@
 | 平台 | 产物 / 标识 | 体积 | 当前状态 | 交付/上架方式 |
 | :--- | :--- | :--- | :--- | :--- |
 | **GitHub Pages** | `gh-pages` (`dist/` + `og-cover.jpg`) | 3.77 MB | **已上线（HTTP 200）** | https://pan-yee.github.io/ai-game-jimu/ （OpenGraph / PWA / SEO 就绪） |
-| **Netlify** | `jimu-panyee` | 3.77 MB | **已上线（HTTP 200）** | https://jimu-panyee.netlify.app/ （公开免登录高速访问） |
-| **Cloudflare Pages** | `ai-game-jimu` | 3.77 MB | **已上线（HTTP 200）** | https://ai-game-jimu.pages.dev/ （全球边缘缓存 + 三云容灾） |
-| **微信小游戏** | `minigame/` (`wechat-minigame-1.0.0.zip`) | **3.77 MB / 4.00 MB** | **打包与 4MB 主包预算校验通过** | 微信开发者工具导入 `minigame/`，替换真实 AppID 后执行 `npm run upload:wechat` |
-| **抖音小游戏** | `douyin-minigame/` (`douyin-minigame-1.0.0.zip`) | **3.77 MB / 4.00 MB** | **打包与 4MB 主包预算校验通过** | 字节开发者工具导入 `douyin-minigame/`，已集成 `tt` 激励广告与分享接口 |
-| **小红书小游戏** | `dist-platforms/xiaohongshu/` (`xiaohongshu-minigame-1.0.0.zip`) | **3.77 MB / 4.00 MB** | **打包与 4MB 主包预算校验通过** | 配置 `XHS_APPID` / `XHS_UPLOAD_TOKEN` 后执行 `npm run upload:xiaohongshu` |
-| **TapTap 小游戏** | `release/taptap-h5-1.0.0.zip` | **3.26 MB** | **标准 H5 ZIP 已生成（挂 GitHub Release）** | TapTap 开发者中心上传 `taptap-h5-1.0.0.zip`（横屏 `1280×720`） |
-| **itch.io** | `pan-yee/block-squad` (`block-squad-h5-1.0.0.zip`) | **3.26 MB** | **已公开发布（`PUBLISHED`）** | https://pan-yee.itch.io/block-squad （`1280×720` 横屏直玩 + 封面与 5 张实机图） |
-| **Game Jolt** | `block-squad-h5-1.0.0.zip` | **3.26 MB** | **待登录账号后上传** | 已定位至登录页，登录后上传 `block-squad-h5-1.0.0.zip` + `og-cover.jpg` |
-| **CrazyGames / Poki** | `release/crazygames-h5-1.0.0.zip` | **3.26 MB** | **CrazyGames 已建草稿至 Step 1 上传步** | 上传 `crazygames-h5-1.0.0.zip` + `release/promo/cg-*.jpg` 与 5 张实机截图 |
+| **Netlify** | `jimu-panyee` | 3.77 MB | **已上线（HTTP 200，账户额度已用尽暂留旧版）** | https://jimu-panyee.netlify.app/ （公开免登录高速访问） |
+| **Cloudflare Pages** | `ai-game-jimu` | 3.80 MB | **已上线最新版（HTTP 200）** | https://ai-game-jimu.pages.dev/ （全球边缘缓存 + 三云容灾） |
+| **微信小游戏** | `minigame/` (`wechat-minigame-1.0.0.zip`) | **3.80 MB / 4.00 MB** | **打包与 4MB 主包预算校验通过** | 微信开发者工具导入 `minigame/`，替换真实 AppID 后执行 `npm run upload:wechat` |
+| **抖音小游戏** | `douyin-minigame/` (`douyin-minigame-1.0.0.zip`) | **3.80 MB / 4.00 MB** | **打包与 4MB 主包预算校验通过** | 字节开发者工具导入 `douyin-minigame/`，已集成 `tt` 激励广告与分享接口 |
+| **小红书小游戏** | `dist-platforms/xiaohongshu/` (`xiaohongshu-minigame-1.0.0.zip`) | **3.80 MB / 4.00 MB** | **打包与 4MB 主包预算校验通过** | 配置 `XHS_APPID` / `XHS_UPLOAD_TOKEN` 后执行 `npm run upload:xiaohongshu` |
+| **TapTap 小游戏** | App ID `1093170` (`V-20261209`) | **3.27 MB** | **智能预审通过 · 已提交审核（`审核中`）** | `block-squad-h5-1.0.0.zip`（横屏 + 90°直角图标 + 合规主标题Banner + 5张截图，过审后立即发布） |
+| **itch.io** | `pan-yee/block-squad` (`block-squad-h5-1.0.0.zip`) | **3.26 MB** | **已公开发布最新版（`PUBLISHED`）** | https://pan-yee.itch.io/block-squad （`1280×720` 横屏直玩 + 1-2人联机元数据 + 5 张实机图） |
+| **Game Jolt** | `block-squad` (`1127738`) | **3.26 MB** | **已公开发布最新版（`PUBLISHED`）** | https://gamejolt.com/games/block-squad/1127738 （HTML5 在线试玩 + 封面与 5 张实机图） |
+| **CrazyGames / Poki** | `release/crazygames-h5/` | **3.26 MB** | **已填完提交前检查清单；需拖拽解压目录** | CrazyGames 不支持直接传 `.zip`，需在提交页直接拖入 `release/crazygames-h5/` 目录与 `release/promo/cg-*.jpg` |
 
 ---
 

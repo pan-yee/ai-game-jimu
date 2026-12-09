@@ -1,10 +1,11 @@
 # 积木小队 · BLOCK SQUAD
 
-> **在线秒玩（四端在线 · 即点即玩）**：
+> **在线秒玩（五端在线 · 即点即玩）**：
 > - **itch.io（已公开发布 · 浏览器直玩）**：https://pan-yee.itch.io/block-squad
+> - **Game Jolt（已公开发布 · 浏览器直玩）**：https://gamejolt.com/games/block-squad/1127738
 > - **GitHub Pages**：https://pan-yee.github.io/ai-game-jimu/
-> - **Netlify**：https://jimu-panyee.netlify.app/
 > - **Cloudflare Pages**：https://ai-game-jimu.pages.dev/
+> - **Netlify**：https://jimu-panyee.netlify.app/
 > - **全平台发布包与原声母带下载（微信 / 抖音 / 小红书 / TapTap / itch.io / Game Jolt / CrazyGames）**：[GitHub Release v1.0.0](https://github.com/pan-yee/ai-game-jimu/releases/tag/v1.0.0)
 >
 > **商业发布与宣发文档**：
