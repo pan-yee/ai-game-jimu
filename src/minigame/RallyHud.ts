@@ -1,0 +1,413 @@
+import { GATES, LENGTH, Part, RallyRun, Side, lanePart } from '../rally/RallyRun';
+import { RallyRecords, RallyResult } from '../rally/RallyRecords';
+import { routes, routeText, nextRoute } from '../rally/RallyBook';
+import { RallyPaint, ink, aqua, sun, cream } from './RallyPaint';
+
+const captions = ['珊瑚浅湾', '灯塔岬角', '日光码头'];
+const partName = (part: Part) => (part === 'spring' ? '弹簧' : '宽胎');
+export type View = {
+  w: number;
+  h: number;
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+  toolsRight: number;
+};
+export type Actions = {
+  changePart: (part: Part) => void;
+  showBook: () => void;
+  settings: () => void;
+  campaign: () => void;
+  start: () => void;
+  pause: () => void;
+  resume: () => void;
+  home: () => void;
+  steer: (side: Side) => void;
+  share: () => void;
+  loadCode: () => void;
+  clearCode: () => void;
+};
+
+export class RallyHud extends RallyPaint {
+  view!: View;
+  constructor(
+    c: CanvasRenderingContext2D,
+    private records: RallyRecords,
+    private action: Actions,
+  ) {
+    super(c);
+  }
+
+  home(preview: Part, clock: number, challenge: RallyResult | null, has3d: boolean) {
+    const { w, h, left, right, top, bottom, toolsRight } = this.view;
+    const u = this.u,
+      c = this.c,
+      wide = w / h >= 1.13;
+    const avail = (right - left) / u;
+    const mid = (left + right) / 2;
+    const x = wide ? left + Math.min((right - left) * 0.25, 253 * u) : mid;
+    const y = top + 18 * u;
+    const zone = bottom - top;
+    const tall = !wide && h > w * 1.4;
+    c.fillStyle = this.gradient(0, h, 0, -h * 0.31, 'rgba(6,30,70,.48)', 'rgba(6,30,70,0)');
+    c.fillRect(0, h * 0.69, w, h * 0.31);
+    if (wide) {
+      c.fillStyle = this.gradient(0, 0, w * 0.58, 0, 'rgba(23,112,153,.28)', 'rgba(23,112,153,0)');
+      c.fillRect(0, 0, w * 0.58, h);
+    }
+    // Keep the settings and route book outside the native menu capsule.
+    const room = (toolsRight - left) / u;
+    const short = room < 229;
+    this.checkers(left + 16 * u, y, 18 * u);
+    if (room > 206)
+      this.text('积木小队', left + (room < 285 ? 65 : 80) * u, y, room < 285 ? 14 : 20, 'white', 3.6);
+    const settingsX = toolsRight - 18 * u;
+    const bookW = (short ? 38 : room < 285 ? 89 : 116) * u;
+    const bookX = toolsRight - 43 * u - bookW / 2;
+    this.badge(bookX, y, bookW, 36 * u);
+    this.icon('trophy', bookX - (short ? 0 : room < 285 ? 29 * u : 38 * u), y, 20 * u, sun);
+    if (!short)
+      this.text('路线 ' + this.records.playedRoutes.length + ' / 8', bookX + 11 * u, y, room < 285 ? 12 : 14);
+    this.hit(bookX, y, bookW, 40 * u, this.action.showBook);
+    this.badge(settingsX, y, 36 * u, 36 * u);
+    this.icon('settings', settingsX, y, 20 * u);
+    this.hit(settingsX, y, 40 * u, 40 * u, this.action.settings);
+
+    const titleSize = wide ? Math.min(46, avail * 0.085) : Math.min(62, avail * 0.18, (zone / u) * 0.096);
+    const titleY = top + zone * (wide ? 0.373 : tall ? 0.24 : 0.276);
+    const scale = Math.min(1, titleSize / 42);
+    c.save();
+    c.translate(x, titleY);
+    c.rotate(-0.078);
+    c.transform?.(1, 0, -0.11, 1, 0, 0);
+    const mapY = -(titleSize * 0.65 + 14 * scale) * u;
+    this.rect(0, mapY, 160 * scale * u, 23 * scale * u, ink, 5);
+    this.icon('flag', -64 * scale * u, mapY, 15 * u * scale, sun);
+    this.text('海岛环线  /  366 m', 9 * u * scale, mapY, 13 * scale);
+    // Deep extruded title, with one shared navy outline across the two words.
+    for (const shadow of [true, false]) {
+      for (const side of [-1, 1]) {
+        this.text(
+          side < 0 ? '极速' : '拼装',
+          side * titleSize * u * 0.988,
+          shadow ? titleSize * u * 0.11 : 0,
+          titleSize,
+          shadow ? ink : side < 0 ? '#fff' : sun,
+          titleSize * 0.137,
+        );
+      }
+    }
+    const captionY = (titleSize * 0.71 + 15 * scale) * u;
+    const labelWidth = Math.min(wide ? avail * 0.47 : avail * 0.86, 217 * (tall ? 1.25 : 1)) * u;
+    this.rect(0, captionY + 3 * u, labelWidth, 25 * u, ink, 5);
+    this.rect(0, captionY, labelWidth, 25 * u, '#fff', 5);
+    this.text(
+      challenge ? '好友挑战 · ' + challenge.score + ' 分' : '捡到零件，赛车当场变形！',
+      0,
+      captionY,
+      14 * scale,
+      ink,
+      0,
+      labelWidth - 10 * u,
+    );
+    c.restore();
+
+    const height = (tall ? 60 : 45) * u;
+    const by = bottom - (wide ? 29 : tall ? 26 : 19) * u;
+    const startY = by - (tall ? 68 : 52) * u;
+    const btnW = Math.min(wide ? avail * 0.43 : avail * 0.97, wide ? 224 : 340) * u;
+    const pulse = 1 + 0.016 * Math.sin(clock * 3.3);
+    this.button(
+      challenge ? '接受挑战' : '开始飞驰',
+      x,
+      startY,
+      btnW * pulse,
+      height,
+      this.action.start,
+      'gold',
+      tall ? 23 : 19,
+      'arrow',
+    );
+    if (has3d)
+      this.button(
+        '经典战役 · 车库',
+        x,
+        by,
+        btnW,
+        (tall ? 46 : 37) * u,
+        this.action.campaign,
+        'dark',
+        tall ? 17 : 14,
+        'brick',
+      );
+    else this.text('2D 模式 · 经典战役需 WebGL 2', x, by, 12, '#fff', 3, btnW);
+    const px = wide ? w * 0.685 : mid,
+      py = wide ? by : Math.min(h * 0.735, startY - height / 2 - 30 * u);
+    this.badge(px, py, 158 * u, 39 * u);
+    for (const part of ['spring', 'wide'] as const) {
+      const bx = px + (part === 'spring' ? -37 : 37) * u,
+        selected = part === preview;
+      if (selected) this.rect(bx, py, 73 * u, 29 * u, part === 'spring' ? sun : aqua, 9);
+      this.icon(part, bx - 17 * u, py, 16 * u, selected ? ink : '#fff');
+      this.text(partName(part), bx + 9 * u, py, 14, selected ? ink : '#fff');
+      this.hit(bx, py, 74 * u, 40 * u, () => this.action.changePart(part));
+    }
+  }
+
+  race(r: RallyRun, notice: string, noticeAge: number, pulse: number) {
+    const { left, top, bottom, right, toolsRight } = this.view;
+    const u = this.u,
+      mid = (left + right) / 2,
+      y = top + 18 * u;
+    const width = right - left,
+      compact = width < 475 * u;
+    const cap = toolsRight - left;
+    const stacked = cap < 386 * u;
+    const tiny = cap < 240 * u;
+    const tallyW = (tiny ? 104 : 134) * u,
+      tallyX = left + tallyW / 2;
+    this.badge(tallyX, y, tallyW, 36 * u);
+    this.icon('brick', left + 17 * u, y, (20 + 4 * pulse) * u, sun);
+    this.text(String(r.bricks), left + 40 * u, y, 16 + pulse * 3, pulse > 0 ? sun : '#fff');
+    for (let j = 0; j < 3; j++)
+      this.icon(
+        'heart',
+        left + tallyW - (14 + j * (tiny ? 14 : 21)) * u,
+        y,
+        (tiny ? 14 : 19) * u,
+        j < r.hits ? '#516480' : '#ff5867',
+      );
+    const pauseX = toolsRight - 18 * u;
+    this.badge(pauseX, y, 36 * u, 36 * u);
+    this.icon('pause', pauseX, y - 6 * u, 15 * u);
+    this.text('暂停', pauseX, y + 8 * u, 10);
+    this.hit(pauseX, y, 40 * u, 40 * u, this.action.pause);
+    const timeX = tiny ? right - 35 * u : toolsRight - 78 * u;
+    const timeY = tiny ? y + 42 * u : y;
+    this.badge(timeX, timeY, 69 * u, 36 * u);
+    this.text(r.time.toFixed(1) + ' s', timeX, timeY, 15);
+    const l = stacked ? left + 2 * u : left + tallyW + 16 * u;
+    const rr = (stacked ? (tiny ? right - 80 * u : right) : toolsRight - 130 * u) - 23 * u;
+    const py = y + (stacked ? 43 * u : 0);
+    const pw = Math.min(rr - l, width * (stacked ? 0.93 : 0.34));
+    const px = Math.min(rr - pw / 2, Math.max(l + pw / 2, mid - 10 * u));
+    const begin = px - pw / 2;
+    this.rect(px, py, pw + 4 * u, 14 * u, '#fff');
+    this.rect(px, py, pw, 11 * u, ink);
+    const fill = ((pw - 5 * u) * r.d) / LENGTH;
+    this.rect(begin + 2.5 * u + fill / 2, py, fill, 6 * u, sun);
+    for (let i = 0; i < GATES.length; i++) {
+      const c = this.c;
+      c.save();
+      c.translate(begin + (pw * GATES[i]) / LENGTH, py);
+      c.rotate(Math.PI / 4);
+      if (i === r.waitingGate) this.rect(0, 0, 17 * u, 17 * u, '#fff', 3);
+      this.rect(0, 0, 14 * u, 14 * u, ink, 3);
+      this.rect(0, 0, 9 * u, 9 * u, r.route[i] === 'S' ? sun : r.route[i] === 'W' ? aqua : '#fff', 2);
+      c.restore();
+    }
+    this.icon('flag', px + pw / 2 + 14 * u, py + u, 19 * u, ink);
+    this.icon('flag', px + pw / 2 + 14 * u, py - u, 17 * u, sun);
+    const warn = (r.offset > 44 && r.offset < 58) || (r.offset > 70 && r.offset < 80);
+    const msg = notice || (warn ? '躲开红白路障' : r.d > LENGTH - 25 ? '冲向终点！' : '');
+    const ny = py + 36 * u;
+    if (msg) {
+      const k = notice ? 1 - 0.25 * Math.pow(1 - Math.min(1, noticeAge / 0.24), 3) : 1;
+      const w = Math.min(width - 6 * u, (msg.length * 13 + 28) * k * u);
+      this.rect(mid, ny, w, 27 * k * u, 'rgba(16,39,76,.94)', 11);
+      this.text(msg, mid, ny, 13 * k, '#fff', 0, w - 10 * u);
+    }
+    if (r.streak >= 3) {
+      const cy = ny + (compact && msg ? 34 * u : 0);
+      this.rect(left + 40 * u, cy, 80 * u, 26 * u, sun);
+      this.text(r.streak % 5 === 0 ? '连收 +50' : '连收 ×' + r.streak, left + 40 * u, cy, 13, ink);
+    }
+    const gate = r.waitingGate;
+    if (gate >= 0) {
+      const spread = compact ? width * 0.253 : Math.min(width * 0.5 - 84 * u, 236 * u);
+      const promptY = bottom - (compact ? 83 : 18) * u;
+      this.rect(mid, promptY, 168 * u, 25 * u, ink);
+      this.text(captions[gate] + ' · 选择零件  ' + (gate + 1) + ' / 3', mid, promptY, 11.8);
+      for (const side of [-1, 1] as const) {
+        const x = mid + side * spread,
+          y = bottom - 30 * u,
+          part = lanePart(gate, side);
+        const active = r.pending === side;
+        const w = Math.min(166 * u, width * 0.469);
+        this.face(x, y, w, 54 * u, part === 'spring' ? 'gold' : 'blue', active);
+        this.icon(part, x - 40 * u, y - u, 28 * u, ink);
+        this.text(partName(part), x + 11 * u, y - 9 * u, 17, ink);
+        this.text(part === 'spring' ? '断桥 · 快速飞跃' : '沙地 · 更多金砖', x + 12 * u, y + 9 * u, 10.5, ink);
+        if (active) this.icon('check', x + w / 2 - 14 * u, y - 12 * u, 14 * u, ink);
+        this.hit(x, y, w, 58 * u, () => r.choose(side));
+      }
+    } else {
+      const by = bottom - 25 * u;
+      for (const side of [-1, 1] as const) {
+        const x = side < 0 ? left + 29 * u : right - 29 * u;
+        this.badge(x, by, 58 * u, 48 * u);
+        this.icon(side < 0 ? 'back' : 'arrow', x, by, 31 * u);
+        this.hit(x, by, 62 * u, 54 * u, () => this.action.steer(side));
+      }
+      this.badge(mid, by, 144 * u, 43 * u, '#fffef4', ink, 12);
+      if (r.part) this.icon(r.part, mid - 51 * u, by - 8 * u, 16 * u, ink);
+      this.text(
+        r.part ? partName(r.part) + ' · ' + captions[r.route.length - 1] : '向左右拖动',
+        mid + (r.part ? 9 * u : 0),
+        by - 8 * u,
+        12,
+        ink,
+      );
+      this.text(
+        !r.part ? '按住方向键也可转向' : r.lane ? '沿路线收集金砖' : '避路障 · 过绿带加速',
+        mid,
+        by + 9 * u,
+        10,
+        ink,
+      );
+    }
+  }
+
+  sheet(age: number, height = 286, maxWidth = 406) {
+    const { w, h, left, right, top, bottom } = this.view;
+    const u = this.u,
+      mx = (left + right) / 2;
+    const k = Math.pow(1 - Math.min(1, age / 0.18), 3);
+    const my = (top + bottom) / 2 + 10 * u * k;
+    const sw = Math.min(right - left - 4 * u, maxWidth * u);
+    this.c.fillStyle = 'rgba(12,35,89,.49)';
+    this.c.fillRect(0, 0, w, h);
+    this.rect(mx, my + 4 * u, sw, height * u + 6 * u, ink, 23);
+    this.rect(mx, my, sw - 7 * u, height * u - 7 * u, '#efd78b', 20);
+    this.rect(mx, my - 2 * u, sw - 7 * u, height * u - 11 * u, cream, 20);
+    return { mx, my, sw, u };
+  }
+
+  pause(age: number) {
+    const { mx, my, sw, u } = this.sheet(age, 264, 404);
+    this.checkers(mx - 78 * u, my - 97 * u, 20 * u);
+    this.text('休息一下', mx + 14 * u, my - 98 * u, 28, ink);
+    this.text('左右拖动转向，撞上三次路障就会散架。', mx, my - 60 * u, 14, '#466181', 0, sw - 28 * u);
+    this.text('连续收集 5 块金砖加 50 分。', mx, my - 37 * u, 14, '#466181');
+    this.button('继续比赛', mx, my + 5 * u, sw - 65 * u, 43 * u, this.action.resume, 'gold', 18, 'arrow');
+    this.button('重新出发', mx, my + 57 * u, sw - 65 * u, 40 * u, this.action.start, 'dark', 16);
+    this.text('返回首页', mx, my + 103 * u, 14, ink);
+    this.hit(mx, my + 103 * u, 140 * u, 36 * u, this.action.home);
+  }
+
+  result(
+    age: number,
+    run: RallyRun,
+    previous: RallyResult | null,
+    newBest: boolean,
+    challenge: RallyResult | null,
+  ) {
+    const { mx, my, sw, u } = this.sheet(age, 288, 445);
+    const win = run.finished && !run.crashed;
+    const caption = !win
+      ? '车身散架了'
+      : challenge
+        ? run.score > challenge.score
+          ? '超越好友！'
+          : '好友目标 ' + challenge.score + ' 分'
+        : newBest
+          ? '刷新个人最佳！'
+          : '顺利冲线！';
+    this.rect(mx, my - 117 * u, 198 * u, 29 * u, ink);
+    this.icon(win ? 'trophy' : 'flag', mx - 77 * u, my - 117 * u, 20 * u, sun);
+    this.text(caption, mx + 8 * u, my - 117 * u, 16, sun);
+    this.text(
+      Math.round(run.score * (1 - Math.pow(1 - Math.min(1, age / 0.54), 3))) + ' 分',
+      mx,
+      my - 81 * u,
+      32,
+      ink,
+    );
+    this.rect(mx, my - 34 * u, sw - 36 * u, 48 * u, 'white');
+    const cols = [
+      [win ? run.time.toFixed(2) + ' s' : Math.floor(run.d) + ' m', win ? '用时' : '距离'],
+      [String(run.bricks), '金砖'],
+      ['×' + run.maxStreak, '最高连收'],
+    ];
+    cols.forEach(([value, label], i) => {
+      const x = mx + ((i - 1) * (sw - 34 * u)) / 3;
+      this.text(value, x, my - 42 * u, 17, ink);
+      this.text(label, x, my - 24 * u, 11, '#51617c');
+    });
+    this.text(routeText(run.route) || '尚未装配', mx, my + 6 * u, 15, ink);
+    const diff = previous ? run.score - previous.score : 0,
+      next = nextRoute(this.records.playedRoutes, run.route);
+    const info =
+      '探索路线 ' +
+      this.records.playedRoutes.length +
+      '/8' +
+      (win && previous ? '   比上局 ' + (diff >= 0 ? '+' : '') + diff + ' 分' : '');
+    this.text(info, mx, my + 26 * u, 12, '#466181');
+    const tip = !win
+      ? '绕过红白路障，经过绿色箭头可加速。'
+      : next
+        ? '下次试试 ' + routeText(next)
+        : '八条路线全部跑通！';
+    this.text(tip, mx, my + 45 * u, 12, '#466181');
+    this.button('再来一局', mx, my + 80 * u, sw - 66 * u, 39 * u, this.action.start, 'gold', 18, 'arrow');
+    const x = mx - (win ? 70 * u : 0);
+    this.text('返回首页', x, my + 120 * u, 14, ink);
+    this.hit(x, my + 120 * u, 128 * u, 32 * u, this.action.home);
+    if (win) {
+      this.text('挑战好友', mx + 70 * u, my + 120 * u, 14, ink);
+      this.hit(mx + 70 * u, my + 120 * u, 128 * u, 32 * u, this.action.share);
+    }
+  }
+
+  book(age: number, goal: RallyResult | null) {
+    const { mx, my, sw, u } = this.sheet(age, 290, 445);
+    const visited = this.records.playedRoutes,
+      best = this.records.best;
+    this.text('路线册  ' + visited.length + '/8', mx, my - 117 * u, 23, ink);
+    this.text(
+      best ? '最佳 ' + best.score + ' 分 · ' + routeText(best.route) : '三次装配，开出八条路线',
+      mx,
+      my - 90 * u,
+      13,
+      '#466181',
+    );
+    const width = (sw - 43 * u) / 2;
+    routes.forEach((route, i) => {
+      const x = mx + ((i % 2) - 0.5) * (width + 8 * u),
+        y = my + (-62 + 30 * Math.floor(i / 2)) * u;
+      const done = visited.includes(route);
+      this.rect(x, y, width, 26 * u, done ? '#fff' : '#e2e9ef', 8);
+      for (let j = 0; j < 3; j++) {
+        const x0 = x - width / 2 + (15 + j * 23) * u;
+        this.rect(x0, y, 20 * u, 20 * u, route[j] === 'S' ? sun : aqua, 6);
+        this.text(route[j] === 'S' ? '弹' : '轮', x0, y, 12, ink);
+      }
+      this.text(
+        best?.route === route ? '最佳' : done ? '完成' : '待探索',
+        x + 32 * u,
+        y,
+        12,
+        done ? ink : '#617391',
+      );
+    });
+    this.text(
+      goal ? '好友目标 ' + goal.score + ' 分 · ' + routeText(goal.route) : '可载入网页或小游戏好友挑战码',
+      mx,
+      my + 61 * u,
+      13,
+      ink,
+    );
+    this.button(
+      goal ? '退出挑战' : '粘贴挑战码',
+      mx - sw * 0.225,
+      my + 104 * u,
+      sw * 0.411,
+      39 * u,
+      goal ? this.action.clearCode : this.action.loadCode,
+      'dark',
+      15,
+    );
+    this.button('返回首页', mx + sw * 0.225, my + 104 * u, sw * 0.411, 39 * u, this.action.home, 'gold', 15);
+  }
+}

@@ -39,7 +39,7 @@ export function buildTarget(target, options = {}) {
         '        for fn in sorted(fns):',
         '            full = os.path.join(dp, fn)',
         '            arc = os.path.relpath(full, src).replace(os.sep, "/")',
-        '            if arc in {"rally.js","game.js","game.json","PlatformManager.js","project.config.json","project.tt.json","og-cover.jpg","audio/bgm_battle.mp3"}:',
+        '            if arc in {"rally.js","game.js","game.json","PlatformManager.js","project.config.json","project.tt.json","og-cover.jpg","audio/bgm_battle.mp3","audio/bgm_lobby.mp3","audio/bgm_boss.mp3","atlas/cars.webp","atlas/track.webp","atlas/vertical.webp"}:',
         '                zf.write(full, arc)',
       ].join('\n'),
       outDir,
@@ -69,8 +69,15 @@ export function writeMiniPackage(target, outDir, options = {}) {
   }
   fs.writeFileSync(path.join(outDir, 'rally.js'), bundle);
   fs.copyFileSync(path.join(publicDir, 'og-cover.jpg'), path.join(outDir, 'og-cover.jpg'));
+  fs.mkdirSync(path.join(outDir,'atlas'), { recursive: true });
+  for (const file of ['cars.webp','track.webp','vertical.webp']) {
+    fs.copyFileSync(path.join(root,'src/minigame/atlas',file), path.join(outDir,'atlas',file));
+  }
   fs.mkdirSync(path.join(outDir, 'audio'), { recursive: true });
-  fs.copyFileSync(path.join(publicDir, 'audio/bgm_battle.mp3'), path.join(outDir, 'audio/bgm_battle.mp3'));
+  for (const track of ['lobby','battle','boss']) {
+    const file = 'audio/bgm_' + track + '.mp3';
+    fs.copyFileSync(path.join(publicDir, file), path.join(outDir, file));
+  }
   fs.copyFileSync(path.join(root, 'platform', 'PlatformManager.js'), path.join(outDir, 'PlatformManager.js'));
 
   const sdkGlobal = target === 'wechat' ? 'wx' : target === 'douyin' ? 'tt' : 'xhs';

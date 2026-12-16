@@ -17,12 +17,21 @@ export interface NativeSurface {
 function contactShadow(canvas: HTMLCanvasElement) {
   canvas.width = canvas.height = 128;
   const c = canvas.getContext('2d')!;
-  const pen = c.createRadialGradient(64, 64, 0, 64, 64, 64);
-  pen.addColorStop(0, 'rgba(31,24,36,.85)');
-  pen.addColorStop(0.52, 'rgba(29,25,40,.62)');
-  pen.addColorStop(1, 'rgba(21,22,35,0)');
-  c.fillStyle = pen;
-  c.fillRect(0, 0, 128, 128);
+  if (c.createRadialGradient) {
+    const pen = c.createRadialGradient(64, 64, 0, 64, 64, 64);
+    pen.addColorStop(0, 'rgba(31,24,36,.85)');
+    pen.addColorStop(0.52, 'rgba(29,25,40,.62)');
+    pen.addColorStop(1, 'rgba(21,22,35,0)');
+    c.fillStyle = pen;
+    c.fillRect(0, 0, 128, 128);
+  } else {
+    for (let radius = 64; radius > 8; radius -= 3) {
+      c.fillStyle = 'rgba(29,25,40,.08)';
+      c.beginPath();
+      c.arc(64,64,radius,0,2*Math.PI);
+      c.fill();
+    }
+  }
   const mesh = new T.Mesh(
     new T.PlaneGeometry(1, 1),
     new T.MeshBasicMaterial({
@@ -58,6 +67,8 @@ export class RallyScene {
   private portrait = false;
   private aspect = 1;
   private quality = true;
+
+  get nativeRenderer() { return this.renderer; }
 
   constructor(private parent: HTMLElement | NativeSurface) {
     const scene = this.world;

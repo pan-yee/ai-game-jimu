@@ -52,16 +52,16 @@ export function disposeObject3D(root: THREE.Object3D | null | undefined): void {
 let cachedHexTexture: THREE.CanvasTexture | null = null;
 const baseplateTextureCache = new Map<ChapterThemeId, THREE.CanvasTexture>();
 
-export function createHexShieldTexture(): THREE.CanvasTexture {
+export function createHexShieldTexture(canvas?: () => HTMLCanvasElement): THREE.CanvasTexture {
   if (cachedHexTexture) return cachedHexTexture;
-  const c = document.createElement('canvas');
+  const c = canvas ? canvas() : document.createElement('canvas');
   c.width = 256;
   c.height = 256;
   const ctx = c.getContext('2d')!;
   ctx.clearRect(0, 0, 256, 256);
 
   // Rich cyan honeycomb fill that stays razor-crisp on BOTH bright sunlit toyroom & dark volcano arenas
-  const grad = ctx.createRadialGradient(128, 128, 16, 128, 128, 134);
+  const grad = ctx.createRadialGradient?.(128, 128, 16, 128, 128, 134) ?? ctx.createLinearGradient(0,0,0,256);
   grad.addColorStop(0, 'rgba(6, 182, 212, 0.24)');
   grad.addColorStop(0.65, 'rgba(14, 165, 233, 0.44)');
   grad.addColorStop(1, 'rgba(56, 189, 248, 0.88)');
@@ -104,12 +104,12 @@ export function createHexShieldTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-export function createBaseplateTexture(theme: ChapterThemeId): THREE.CanvasTexture {
+export function createBaseplateTexture(theme: ChapterThemeId, canvas?: () => HTMLCanvasElement): THREE.CanvasTexture {
   const existing = baseplateTextureCache.get(theme);
   if (existing) return existing;
 
   const size = 256;
-  const c = document.createElement('canvas');
+  const c = canvas ? canvas() : document.createElement('canvas');
   c.width = size;
   c.height = size;
   const ctx = c.getContext('2d')!;

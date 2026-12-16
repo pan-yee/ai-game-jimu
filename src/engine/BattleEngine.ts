@@ -156,10 +156,16 @@ export interface BattleCallbacks {
   onBattleEnd: (result: BattleResult) => void;
 }
 
+interface NativeBattleView {
+  renderer: THREE.WebGLRenderer;
+  size(): { width:number; height:number };
+  float(x:number,y:number,text:string,color:string,big:boolean):void;
+}
+
 export class BattleEngine {
-  private _container: HTMLElement;
-  private _damageLayer: HTMLElement;
-  private _vignetteEl: HTMLElement;
+  private _native?: NativeBattleView;
+  private _damageLayer?: HTMLElement;
+  private _vignetteEl?: HTMLElement;
   private _stage: StageDef;
   private _skin: SkinDef;
   private _buildStats: TankBuildStats;
@@ -314,10 +320,12 @@ export class BattleEngine {
   private _pendingVictory = false;
   private _victoryDelay = 0;
 
-  constructor(opts: {
+  constructor(opts: ({
     container: HTMLElement;
     damageLayer: HTMLElement;
     vignetteEl: HTMLElement;
+    native?: undefined;
+  } | { native: NativeBattleView }) & {
     stage: StageDef;
     skin: SkinDef;
     buildStats: TankBuildStats;
@@ -331,9 +339,11 @@ export class BattleEngine {
     crystalBoosts?: { atkLv: number; armorLv: number; greedLv: number };
     callbacks: BattleCallbacks;
   }) {
-    this._container = opts.container;
-    this._damageLayer = opts.damageLayer;
-    this._vignetteEl = opts.vignetteEl;
+    this._native = opts.native;
+    if (!opts.native) {
+      this._damageLayer = opts.damageLayer;
+      this._vignetteEl = opts.vignetteEl;
+    }
     this._stage = opts.stage;
     this._skin = opts.skin;
     this._buildStats = opts.buildStats;
@@ -355,33 +365,39 @@ export class BattleEngine {
     }
 
     this._scene = new THREE.Scene();
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    const w = this._native?.size().width ?? window.innerWidth;
+    const h = this._native?.size().height ?? window.innerHeight;
     this._camera = new THREE.PerspectiveCamera(38, w / h, 0.5, 160);
 
-    this._renderer = new THREE.WebGLRenderer({
+    this._renderer = this._native?.renderer ?? new THREE.WebGLRenderer({
       antialias: opts.highGraphics,
       powerPreference: 'high-performance',
     });
-    this._renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, opts.highGraphics ? 2 : 1.25));
-    this._renderer.setSize(w, h);
+    if (!opts.native) {
+      this._renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, opts.highGraphics ? 2 : 1.25));
+      this._renderer.setSize(w, h);
+      opts.container.innerHTML = '';
+      opts.container.appendChild(this._renderer.domElement);
+    }
     this._renderer.shadowMap.enabled = true;
     this._renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this._renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this._renderer.toneMappingExposure = 1.12;
-    this._container.innerHTML = '';
-    this._container.appendChild(this._renderer.domElement);
 
     this._particles = new BrickParticlePool(this._scene, () => this._rand());
     this._setupScene();
     this._initHeroAndWeapons();
-    this._bindEvents();
-    this._installPlaytestBridge();
+    if (!this._native) {
+      this._bindEvents();
+      this._installPlaytestBridge();
+    }
 
     audioManager.playBgm('battle');
     this._startWave(0);
-    this._lastTimeMs = performance.now();
-    this._loop(this._lastTimeMs);
+    if (!this._native) {
+      this._lastTimeMs = performance.now();
+      this._loop(this._lastTimeMs);
+    }
   }
 
   private _setupScene(): void {
@@ -751,11 +767,11 @@ export class BattleEngine {
 
   private _onResize = () => {
     if (this._disposed) return;
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    const w = this._native?.size().width ?? window.innerWidth;
+    const h = this._native?.size().height ?? window.innerHeight;
     this._camera.aspect = w / h;
     this._camera.updateProjectionMatrix();
-    this._renderer.setSize(w, h);
+    if (!this._native) this._renderer.setSize(w, h);
     this._needsStaticRender = true;
   };
 
@@ -772,7 +788,7 @@ export class BattleEngine {
     if (this._ended || this._levelUpPending) return;
     this._paused = force !== undefined ? force : !this._paused;
     this._needsStaticRender = true;
-    this._lastTimeMs = performance.now();
+    if (!this._native) this._lastTimeMs = performance.now();
     this._emitHud();
   }
 
@@ -870,7 +886,7 @@ export class BattleEngine {
     this._particles.spawnShockRing(this._heroPos, 0xfacc15, 1.0, 9.0, 0.5);
     audioManager.playPerfectParry();
     this._spawnFloatingText(this._heroPos, '磁吸满血重组！', '#4ade80', true);
-    this._lastTimeMs = performance.now();
+    if (!this._native) this._lastTimeMs = performance.now();
   }
 
   public applyRogueOffer(offer: RogueOffer): void {
@@ -917,7 +933,7 @@ export class BattleEngine {
     this._levelUpPending = false;
     this._updateHeroVisualEvolution();
     this._paused = false;
-    this._lastTimeMs = performance.now();
+    if (!this._native) this._lastTimeMs = performance.now();
     if (this._pendingXpQueue > 0) {
       const queued = this._pendingXpQueue;
       this._pendingXpQueue = 0;
@@ -1263,9 +1279,19 @@ export class BattleEngine {
     });
   }
 
+  // WeChat shares one WebGL surface and one frame scheduler with the rally.
+  // Its offscreen buffer is not preserved across composited frames.
+  public renderNative(dt: number) {
+    if (!this._native || this._disposed) return;
+    const { width, height } = this._native.size();
+    if (this._camera.aspect !== width / height) this._onResize();
+    this._needsStaticRender = true;
+    this._loop(this._lastTimeMs + dt * 1000);
+  }
+
   private _loop = (nowMs: number) => {
     if (this._disposed) return;
-    this._rafId = requestAnimationFrame(this._loop);
+    if (!this._native) this._rafId = requestAnimationFrame(this._loop);
 
     const wallDt = Math.max(0.001, (nowMs - this._lastTimeMs) / 1000);
     const rawDt = Math.min(0.05, wallDt);
@@ -1362,7 +1388,7 @@ export class BattleEngine {
     const lowHp =
       this._heroHp / this._heroMaxHp < 0.26 ||
       (this._stage.hasBaseCore && this._baseHp / this._baseMaxHp < 0.26);
-    this._vignetteEl.classList.toggle('danger-active', lowHp);
+    this._vignetteEl?.classList.toggle('danger-active', lowHp);
     audioManager.setLowHpTension(lowHp);
 
     this._updateCamera(rawDt);
@@ -3292,7 +3318,7 @@ export class BattleEngine {
     if (this._ended) return;
     this._ended = true;
     this._paused = true;
-    this._vignetteEl.classList.remove('danger-active');
+    this._vignetteEl?.classList.remove('danger-active');
     audioManager.setLowHpTension(false);
 
     const starResults = this._stage.starConditions.map((c) => ({
@@ -3332,11 +3358,17 @@ export class BattleEngine {
   }
 
   private _spawnFloatingText(worldPos: THREE.Vector3, text: string, color: string, big: boolean): void {
-    if (this._damageLayer.childElementCount > 24) return;
+    if (this._damageLayer && this._damageLayer.childElementCount > 24) return;
     const p = worldPos.clone();
     p.y += 1.6;
     p.project(this._camera);
     if (p.z > 1) return;
+    if (this._native) {
+      const { width, height } = this._native.size();
+      this._native.float((p.x + 1)*width/2,(1-p.y)*height/2,text,color,big);
+      return;
+    }
+    if (!this._damageLayer) return;
     const sx = (p.x * 0.5 + 0.5) * window.innerWidth;
     const sy = (-p.y * 0.5 + 0.5) * window.innerHeight;
 
@@ -3473,6 +3505,18 @@ export class BattleEngine {
 
   public dispose(): void {
     this._disposed = true;
+    if (!this._native) this._unbindEvents();
+    this._vignetteEl?.classList.remove('danger-active');
+    audioManager.setLowHpTension(false);
+    this._disposeScene();
+    if (this._native) return;
+    const g = window as unknown as Record<string, unknown>;
+    if (g.__OHMYGAME_PLAYTEST__) delete g.__OHMYGAME_PLAYTEST__;
+    this._renderer.dispose();
+    if (this._damageLayer) this._damageLayer.innerHTML = '';
+  }
+
+  private _unbindEvents() {
     cancelAnimationFrame(this._rafId);
     window.removeEventListener('keydown', this._onKeyDown);
     window.removeEventListener('keyup', this._onKeyUp);
@@ -3483,8 +3527,9 @@ export class BattleEngine {
     window.removeEventListener('resize', this._onResize);
     window.removeEventListener('blur', this._onClearInput);
     document.removeEventListener('visibilitychange', this._onVisibilityChange);
-    this._vignetteEl.classList.remove('danger-active');
-    audioManager.setLowHpTension(false);
+  }
+
+  private _disposeScene() {
     this._particles.dispose();
     this._scene.traverse((obj) => {
       const dl = obj as THREE.DirectionalLight;
@@ -3504,11 +3549,5 @@ export class BattleEngine {
     this._hazards.length = 0;
     this._pendingBarrelChain.length = 0;
     this._boss = null;
-    const g = window as unknown as Record<string, unknown>;
-    if (g.__OHMYGAME_PLAYTEST__) {
-      delete g.__OHMYGAME_PLAYTEST__;
-    }
-    this._renderer.dispose();
-    this._damageLayer.innerHTML = '';
   }
 }

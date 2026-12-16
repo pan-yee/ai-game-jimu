@@ -1,6 +1,6 @@
 import { parseChallenge, RallyRecords, RallyResult } from './RallyRecords';
 
-const routes = ['SSS', 'SSW', 'SWS', 'SWW', 'WSS', 'WSW', 'WWS', 'WWW'];
+export const routes = ['SSS', 'SSW', 'SWS', 'SWW', 'WSS', 'WSW', 'WWS', 'WWW'];
 export const routeText = (route: string) =>
   route
     .split('')

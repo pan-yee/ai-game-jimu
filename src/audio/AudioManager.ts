@@ -26,6 +26,12 @@ export class AudioManager {
   private _lastPickupMs = 0;
   private _lowHpMode = false;
 
+  // Mini-games play their music through the SDK, but use the same synthesizer
+  // for the click, pickup pitch chain, suspension, boost and finish effects.
+  public attachNativeSfx(context: AudioContext | null): void {
+    this._ctx = context;
+  }
+
   public unlock(): void {
     if (!this._ctx) {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -34,7 +40,7 @@ export class AudioManager {
       }
     }
     if (this._ctx && this._ctx.state === 'suspended') {
-      this._ctx.resume().catch(() => {});
+      this._ctx.resume?.()?.catch?.(() => {});
     }
     if (!this._unlocked) {
       this._unlocked = true;
@@ -106,7 +112,7 @@ export class AudioManager {
   private get ctx(): AudioContext | null {
     if (!this._ctx || this._sfxVolume <= 0.001) return null;
     if (this._ctx.state === 'suspended') {
-      this._ctx.resume().catch(() => {});
+      this._ctx.resume?.()?.catch?.(() => {});
     }
     return this._ctx;
   }
@@ -115,7 +121,7 @@ export class AudioManager {
   public playBrickPickup(isGold = false): void {
     const ctx = this.ctx;
     if (!ctx) return;
-    const nowMs = performance.now();
+    const nowMs = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
     if (nowMs - this._lastPickupMs > 460) {
       this._pickupChain = 0;
     } else {

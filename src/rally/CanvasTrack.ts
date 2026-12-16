@@ -3,7 +3,7 @@ import { BRIDGE, GATES, LENGTH, Part, RallyRun, sideOfSpring } from './RallyRun'
 // Projection for hosts without an offscreen WebGL2 context. All positions, pickup
 // heights and lane choices still come from the same simulation as the 3D scene.
 export function drawTrack(c: CanvasRenderingContext2D, w: number, h: number, run: RallyRun,
-  lobby: boolean, preview: Part = 'wide', angle = 0) {
+  lobby: boolean, preview: Part = 'wide', angle = 0, clock = 0, omitCar = false) {
   const fitted = lobby ? preview : run.part;
   const horizon = h * .18;
   const center = lobby && w > h ? w * .68 : w / 2;
@@ -17,7 +17,7 @@ export function drawTrack(c: CanvasRenderingContext2D, w: number, h: number, run
   rect('#80dcff', w / 2, h / 2, w, h);
   rect('#16bccb', w / 2, (h + horizon) / 2, w, h - horizon);
   for (let i = 0; i < 52; i++) {
-    const t = ((i * 17 + run.d * 2) % 52) / 52;
+    const t = ((i * 17 + run.d * 2 + clock*.96) % 52) / 52;
     rect('#83e7e4', (i * 103) % w, horizon + t * h, 4 + t * 23, 1 + t);
   }
   for (let i = 0; i < 5; i++) {
@@ -117,14 +117,15 @@ export function drawTrack(c: CanvasRenderingContext2D, w: number, h: number, run
     for (let j = -6; j <= 6; j++)
       rect(j % 2 ? '#fff' : '#18345a', x + size * j * .29, y + size * .89, size * .29, size * .12);
   }
+  if(omitCar)return;
   rect('#b39878', x, y + size * .82, size * 2.85, size * .18);
   c.save();
-  c.translate(x, y - run.air * base * .65);
+  c.translate(x, y - run.air * base * .65 + Math.sin(clock*4)*size*.035);
   c.rotate(lobby ? angle : .14 * run.yaw);
   c.scale(size, size);
   for (const side of [-1, 1]) {
     for (const row of [-.73, .49]) {
-      rect('#152846', side * 1.04, row, fitted === 'wide' ? .95 : .55, .94);
+      rect(fitted==='wide'?'#084bb4':'#152846', side * 1.04, row, fitted === 'wide' ? .95 : .55, .94);
       rect('#384962', side * 1.04, row - .24, .52, .15);
     }
     if (fitted === 'spring') {

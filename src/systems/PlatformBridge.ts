@@ -44,7 +44,14 @@ class PlatformBridge {
   public readonly platformName: 'wechat' | 'douyin' | 'xiaohongshu' | 'crazygames' | 'web';
 
   constructor() {
-    const g = globalThis as unknown as Record<string, Record<string, unknown> | undefined>;
+    const g = (typeof globalThis !== 'undefined' ? globalThis : {}) as Record<string, Record<string, unknown> | undefined>;
+    // The native package already owns its SDK bridge. Do not initialize any
+    // browser ad placements while loading the native audio/battle code.
+    const native = g.__BLOCK_SQUAD_PLATFORM__?.platform;
+    if (native === 'wechat' || native === 'douyin' || native === 'xiaohongshu') {
+      this.platformName = native;
+      return;
+    }
     if (g.tt && typeof g.tt.createRewardedVideoAd === 'function') {
       this.platformName = 'douyin';
       this._rewardedAd = (g.tt.createRewardedVideoAd as (opt: { adUnitId: string }) => MiniGameRewardedAd)({
@@ -111,7 +118,12 @@ class PlatformBridge {
   }
 
   public vibrate(style: 'light' | 'medium' | 'heavy'): void {
+    if (typeof globalThis === 'undefined') return;
     const g = globalThis as unknown as Record<string, { vibrateShort?: (o: { type: string }) => void } | undefined>;
+    if (g.__BLOCK_SQUAD_PLATFORM__) {
+      (g.__BLOCK_SQUAD_PLATFORM__ as { vibrateShort?(type: string):void }).vibrateShort?.(style);
+      return;
+    }
     if (g.wx?.vibrateShort) {
       g.wx.vibrateShort({ type: style });
       return;

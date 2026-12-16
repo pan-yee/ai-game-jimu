@@ -185,14 +185,15 @@ export class SaveManager {
   public profile: SaveProfile;
   public lastSaveError: string | null = null;
 
-  constructor() {
+  constructor(private readonly store?: Pick<Storage, 'getItem' | 'setItem'>) {
     this.profile = this._load();
   }
 
   private _load(): SaveProfile {
     const def = createDefaultSave();
     try {
-      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
+      const raw = this.store ? this.store.getItem(STORAGE_KEY) :
+        typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
       if (!raw) return def;
       const parsed = JSON.parse(raw) as Partial<SaveProfile>;
       const numOr = (v: unknown, fb: number) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : fb);
@@ -245,7 +246,9 @@ export class SaveManager {
 
   public save(): boolean {
     try {
-      if (typeof localStorage !== 'undefined') {
+      if (this.store) {
+        this.store.setItem(STORAGE_KEY, JSON.stringify(this.profile));
+      } else if (typeof localStorage !== 'undefined') {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(this.profile));
       }
       this.lastSaveError = null;
