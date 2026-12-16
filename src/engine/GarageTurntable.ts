@@ -134,6 +134,14 @@ export class GarageTurntable {
     this._camera.lookAt(0, 0.68, 0);
   }
 
+  // A garage refresh replaces the surrounding controls and mount, not the WebGL scene.
+  public remount(container: HTMLElement): void {
+    this._container = container;
+    container.appendChild(this._renderer.domElement);
+    this._isDragging = false;
+    this._onResize();
+  }
+
   private _onResize = () => {
     if (this._disposed) return;
     const w = Math.max(260, this._container.clientWidth);
@@ -212,5 +220,7 @@ export class GarageTurntable {
     disposeObject3D(this._scene);
     this._tankRig = null;
     this._renderer.dispose();
+    this._renderer.forceContextLoss();
+    this._renderer.domElement.remove();
   }
 }

@@ -5,8 +5,16 @@ import { Track } from './Track';
 import { LENGTH, clamp, RallyRun, Part, RunEvent } from './RallyRun';
 import { saveManager } from '../systems/SaveManager';
 
-function contactShadow() {
-  const canvas = document.createElement('canvas');
+export interface NativeSurface {
+  canvas: HTMLCanvasElement;
+  gl: WebGL2RenderingContext;
+  createCanvas: () => HTMLCanvasElement;
+  clientWidth: number;
+  clientHeight: number;
+  pixelRatio: number;
+}
+
+function contactShadow(canvas: HTMLCanvasElement) {
   canvas.width = canvas.height = 128;
   const c = canvas.getContext('2d')!;
   const pen = c.createRadialGradient(64, 64, 0, 64, 64, 64);
@@ -32,14 +40,14 @@ const props = new T.Object3D();
 const palette = [0xff5041, 0x23dcf6, 0xffcc0c, 0x50e298, 0xfffbdb];
 
 export class RallyScene {
-  private renderer = new T.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  private renderer: T.WebGLRenderer;
   private world = new T.Scene();
   private camera = new T.PerspectiveCamera(54, 1, 0.1, 125);
   private view = new T.Vector3();
   private car = new RallyCar();
   private islands = new Islands(LENGTH);
   private track = new Track();
-  private shadow = contactShadow();
+  private shadow: ReturnType<typeof contactShadow>;
   private flecks = new T.InstancedMesh(new T.BoxGeometry(), new T.MeshLambertMaterial(), 130);
   private chips: Chip[] = [];
   private snap = 0;
@@ -51,10 +59,17 @@ export class RallyScene {
   private aspect = 1;
   private quality = true;
 
-  constructor(private parent: HTMLElement) {
+  constructor(private parent: HTMLElement | NativeSurface) {
     const scene = this.world;
-    this.renderer.domElement.setAttribute('aria-hidden', 'true');
-    parent.appendChild(this.renderer.domElement);
+    if ('gl' in parent) {
+      this.shadow = contactShadow(parent.createCanvas());
+      this.renderer = new T.WebGLRenderer({ canvas: parent.canvas, context: parent.gl });
+    } else {
+      this.shadow = contactShadow(document.createElement('canvas'));
+      this.renderer = new T.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      this.renderer.domElement.setAttribute('aria-hidden', 'true');
+      parent.appendChild(this.renderer.domElement);
+    }
     scene.background = new T.Color(0x61cafa);
     scene.fog = new T.Fog(0xbcecff, 32, 84);
     const key = new T.DirectionalLight(0xfff3de, 2.03);
@@ -82,8 +97,11 @@ export class RallyScene {
     this.aspect = this.camera.aspect = w / h;
     this.portrait = w / h < 1.13;
     this.quality = saveManager.profile.settings.highGraphics;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.quality ? 2 : 1.25));
-    this.renderer.setSize(w, h);
+    const parent = this.parent;
+    const native = 'gl' in parent;
+    const ratio = native ? parent.pixelRatio : window.devicePixelRatio;
+    this.renderer.setPixelRatio(Math.min(ratio || 1, this.quality ? 2 : 1.25));
+    this.renderer.setSize(w, h, !native);
   }
   preview(part: Part | null) {
     this.car.setPart(part);
@@ -224,6 +242,6 @@ export class RallyScene {
     this.flecks.material.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
-    this.renderer.domElement.remove();
+    if (!('gl' in this.parent)) this.renderer.domElement.remove();
   }
 }

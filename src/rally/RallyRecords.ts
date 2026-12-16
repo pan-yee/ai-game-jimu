@@ -54,9 +54,10 @@ export function parseChallenge(hash: string): RallyResult | null {
   return challengeHash(result) === (hash.startsWith('#') ? hash : '#' + hash) ? result : null;
 }
 
-function readBook(key: string): Book {
+type RecordStore = Pick<Storage, 'getItem' | 'setItem'>;
+function readBook(key: string, store?: RecordStore): Book {
   try {
-    const b: Book = JSON.parse(localStorage.getItem(key) || 'null');
+    const b: Book = JSON.parse((store ?? localStorage).getItem(key) || 'null');
     if (
       b &&
       count(b.starts, Number.MAX_SAFE_INTEGER) &&
@@ -94,9 +95,9 @@ export class RallyRecords {
   private active = false;
   private choices = '---';
 
-  constructor(private readonly variant: Variant) {
+  constructor(private readonly variant: Variant, private readonly store?: RecordStore) {
     this.key = 'block_squad_rally_v1_' + variant;
-    this.book = readBook(this.key);
+    this.book = readBook(this.key, store);
   }
 
   get best(): RallyResult | null {
@@ -172,11 +173,11 @@ export class RallyRecords {
 
   private report(event: 'start' | 'choose' | 'finish', data: Record<string, unknown> = {}): void {
     try {
-      localStorage.setItem(this.key, JSON.stringify(this.book));
+      (this.store ?? localStorage).setItem(this.key, JSON.stringify(this.book));
     } catch {
       // Keep the in-memory book when quota is exhausted or storage is unavailable.
     }
-    if (typeof globalThis.window?.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
       window.dispatchEvent(
         new CustomEvent('rally-metric', {
           detail: { event, variant: this.variant, stats: this.stats, ...data },

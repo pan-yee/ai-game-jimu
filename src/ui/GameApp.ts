@@ -520,7 +520,13 @@ export class GameApp {
   // =========================================================================
   // 3. 5×5 INTERACTIVE BRICK GARAGE
   // =========================================================================
-  private _renderGarage(): void {
+  private _mountTurntable(mount: HTMLElement): GarageTurntable {
+    if (this._turntable) this._turntable.remount(mount);
+    else this._turntable = new GarageTurntable(mount);
+    return this._turntable;
+  }
+
+  private _renderGarage(snap = false): void {
     const p = saveManager.profile;
     const stats = evaluateGarageBuild(p.garageLayout);
     const skin = SKINS[p.equippedSkin];
@@ -651,8 +657,7 @@ export class GameApp {
 
     const mount = document.getElementById('garage-turntable');
     if (mount) {
-      this._turntable = new GarageTurntable(mount);
-      this._turntable.updateTank(skin, p.garageLayout, false);
+      this._mountTurntable(mount).updateTank(skin, p.garageLayout, snap);
     }
 
     this._bindCommonNav();
@@ -709,10 +714,7 @@ export class GameApp {
         });
         saveManager.save();
         audioManager.playGarageSnap(false);
-        this._renderGarage();
-        if (this._turntable) {
-          this._turntable.updateTank(SKINS[saveManager.profile.equippedSkin], saveManager.profile.garageLayout, true);
-        }
+        this._renderGarage(true);
       });
     });
   }
@@ -778,8 +780,7 @@ export class GameApp {
 
     const mount = document.getElementById('skin-turntable');
     if (mount) {
-      this._turntable = new GarageTurntable(mount);
-      this._turntable.updateTank(previewSkin, p.garageLayout, true);
+      this._mountTurntable(mount).updateTank(previewSkin, p.garageLayout, true);
     }
 
     this._bindCommonNav();
@@ -1846,7 +1847,7 @@ export class GameApp {
       }
       saveManager.save();
     }
-    if (res.victory && res.seed !== undefined) {
+    if (!this._isPracticeRun && res.victory && res.seed !== undefined) {
       const score = res.kills * 100 + res.parries * 350 + res.maxCombo * 25 + res.starsEarned * 1000;
       saveManager.recordSeedBest(`seed_${res.seed}`, score, res.elapsedSec, res.starsEarned);
     }
@@ -1894,9 +1895,11 @@ export class GameApp {
           </div>
 
           <div style="display:flex;align-items:center;justify-content:center;gap:16px;padding:10px;border-radius:12px;background:rgba(250,204,21,0.12);border:1px solid rgba(250,204,21,0.35);margin-bottom:16px;font-weight:900;">
-            <span style="color:#fde047;" id="settle-coins">🧱 +${res.coinsReward} 积木币</span>
-            ${res.crystalsReward > 0 ? `<span style="color:#67e8f9;">💎 +${res.crystalsReward} 水晶</span>` : ''}
-            ${res.chestEarned ? `<span style="color:#86efac;">🎁 +1 ${CHESTS[res.chestEarned].name}</span>` : ''}
+            ${this._isPracticeRun
+              ? '<span style="color:#fde047;">抢先体验 · 本局不发放奖励，不计入通关进度</span>'
+              : `<span style="color:#fde047;" id="settle-coins">🧱 +${effectiveRes.coinsReward} 积木币</span>`}
+            ${effectiveRes.crystalsReward > 0 ? `<span style="color:#67e8f9;">💎 +${effectiveRes.crystalsReward} 水晶</span>` : ''}
+            ${effectiveRes.chestEarned ? `<span style="color:#86efac;">🎁 +1 ${CHESTS[effectiveRes.chestEarned].name}</span>` : ''}
           </div>
 
           <div style="display:flex;flex-direction:column;gap:10px;">
@@ -1906,8 +1909,8 @@ export class GameApp {
                 : ''
             }
             ${
-              res.victory && !this._doubledClaimed
-                ? `<button class="brick-btn purple" id="settle-double-btn">✨ 自愿双倍领取积木币 (+${res.coinsReward})</button>`
+              effectiveRes.victory && effectiveRes.coinsReward > 0 && !this._doubledClaimed
+                ? `<button class="brick-btn purple" id="settle-double-btn">✨ 自愿双倍领取积木币 (+${effectiveRes.coinsReward})</button>`
                 : ''
             }
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">

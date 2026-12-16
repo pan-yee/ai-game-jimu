@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { buildSync } from 'esbuild';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -7,7 +8,7 @@ import { checkBytes, directoryBytes, MINIGAME_MAIN_BUDGET_BYTES } from './packag
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-const distDir = path.join(root, 'dist');
+const publicDir = path.join(root, 'public');
 
 const VALID = ['wechat', 'douyin', 'xiaohongshu'];
 
@@ -15,10 +16,6 @@ export function buildTarget(target, options = {}) {
   if (!VALID.includes(target)) {
     throw new Error(`Unsupported target "${target}". Expected one of: ${VALID.join(', ')}`);
   }
-  if (!fs.existsSync(distDir)) {
-    throw new Error('dist/ not found. Run `npm run build` first.');
-  }
-
   const OUT_DIRS = {
     wechat: path.join(root, 'minigame'),
     douyin: path.join(root, 'douyin-minigame'),
@@ -26,29 +23,57 @@ export function buildTarget(target, options = {}) {
   };
 
   const outDir = OUT_DIRS[target];
-  fs.rmSync(outDir, { recursive: true, force: true });
-  fs.mkdirSync(outDir, { recursive: true });
+  const totalBytes = writeMiniPackage(target, outDir, options);
   fs.mkdirSync(path.join(root, 'release'), { recursive: true });
+  const zipPath = path.join(root, 'release', `${target}-minigame-${pkg.version}.zip`);
+  if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath);
+  execFileSync(
+    'python',
+    [
+      '-c',
+      [
+        'import os, sys, zipfile',
+        'src, dst = sys.argv[1], sys.argv[2]',
+        'with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:',
+        '    for dp, _, fns in sorted(os.walk(src)):',
+        '        for fn in sorted(fns):',
+        '            full = os.path.join(dp, fn)',
+        '            arc = os.path.relpath(full, src).replace(os.sep, "/")',
+        '            if arc in {"rally.js","game.js","game.json","PlatformManager.js","project.config.json","project.tt.json","og-cover.jpg","audio/bgm_battle.mp3"}:',
+        '                zf.write(full, arc)',
+      ].join('\n'),
+      outDir,
+      zipPath,
+    ],
+    { stdio: 'inherit' }
+  );
 
-  // 1. Copy production web assets & runtime BGM (exclude dev metadata & non-minigame headers)
-  fs.cpSync(distDir, outDir, {
-    recursive: true,
-    filter: (src) =>
-      !src.endsWith('.audio.json') &&
-      !src.endsWith('_headers') &&
-      !src.endsWith('.nojekyll') &&
-      !src.endsWith('manifest.webmanifest'),
-  });
+  const kb = (fs.statSync(zipPath).size / 1024).toFixed(1);
+  console.log(`Built ${target} mini-game -> ${outDir} & ${zipPath} (${kb} KB)`);
+  return { outDir, zipPath, totalBytes };
+}
 
-  // 2. Copy unified mini-game PlatformManager
+// Tests build in a separate folder so a fresh checkout needs no ignored output.
+export function writeMiniPackage(target, outDir, options = {}) {
+  if (!VALID.includes(target)) throw new Error('Invalid mini-game platform');
+  // Compile before replacing any working package. Native hosts have no HTML entry or ESM loader.
+  const bundle = buildSync({
+    entryPoints: [path.join(root, 'src/minigame/RallyMini.ts')],
+    bundle: true, write: false, platform: 'neutral', mainFields: ['module', 'main'],
+    format: 'cjs', target: 'es2019', minify: true, legalComments: 'inline',
+  }).outputFiles[0].contents;
+  fs.mkdirSync(outDir, { recursive: true });
+  // Only replace generated assets. Keep local developer settings out of the archive.
+  for (const name of ['assets', 'audio', 'index.html', 'icon-512.png', 'favicon.png']) {
+    fs.rmSync(path.join(outDir, name), { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(outDir, 'rally.js'), bundle);
+  fs.copyFileSync(path.join(publicDir, 'og-cover.jpg'), path.join(outDir, 'og-cover.jpg'));
+  fs.mkdirSync(path.join(outDir, 'audio'), { recursive: true });
+  fs.copyFileSync(path.join(publicDir, 'audio/bgm_battle.mp3'), path.join(outDir, 'audio/bgm_battle.mp3'));
   fs.copyFileSync(path.join(root, 'platform', 'PlatformManager.js'), path.join(outDir, 'PlatformManager.js'));
 
-  // 3. Emit platform-specific entry game.js & manifests
   const sdkGlobal = target === 'wechat' ? 'wx' : target === 'douyin' ? 'tt' : 'xhs';
-  const distAssetsDir = path.join(outDir, 'assets');
-  const mainJsBundle = fs.existsSync(distAssetsDir)
-    ? fs.readdirSync(distAssetsDir).find((f) => /^index-.*\.js$/.test(f)) || ''
-    : '';
   const entryJs = `'use strict';
 const { PlatformManager } = require('./PlatformManager');
 const sdk = typeof ${sdkGlobal} !== 'undefined' ? ${sdkGlobal} : null;
@@ -57,13 +82,12 @@ pm.initShare('积木小队 · 极速拼装！弹簧跳断桥，宽胎闯沙滩�
 if (typeof globalThis !== 'undefined') {
   globalThis.__BLOCK_SQUAD_PLATFORM__ = pm;
 }
-// Boot web bundle when running in a DOM/WebGL-compatible runtime
-if (typeof document !== 'undefined' && '${mainJsBundle}') {
-  require('./assets/${mainJsBundle}');
-}
+require('./rally.js').startMiniRally(pm);
 `;
   fs.writeFileSync(path.join(outDir, 'game.js'), entryJs, 'utf8');
 
+  const projectPath = path.join(outDir, target === 'douyin' ? 'project.tt.json' : 'project.config.json');
+  const existingId = fs.existsSync(projectPath) && JSON.parse(fs.readFileSync(projectPath, 'utf8')).appid;
   const gameJson = {
     deviceOrientation: 'landscape',
     showStatusBar: false,
@@ -82,14 +106,14 @@ if (typeof document !== 'undefined' && '${mainJsBundle}') {
       setting: { urlCheck: true, es6: true, enhance: true, postcss: true, minified: true },
       compileType: 'game',
       libVersion: '3.7.0',
-      appid: options.appid || process.env.WECHAT_APPID || 'touristappid',
+      appid: options.appid || process.env.WECHAT_APPID || existingId || 'touristappid',
       projectname: 'block-squad-jimu-wechat',
     };
     fs.writeFileSync(path.join(outDir, 'project.config.json'), JSON.stringify(wxCfg, null, 2) + '\n', 'utf8');
   } else if (target === 'douyin') {
     const ttCfg = {
       projectname: 'block-squad-jimu-douyin',
-      appid: 'tt_placeholder_appid',
+      appid: options.appid || existingId || 'tt_placeholder_appid',
       compileType: 'game',
       setting: { urlCheck: false, es6: true, minified: true },
     };
@@ -97,43 +121,18 @@ if (typeof document !== 'undefined' && '${mainJsBundle}') {
   } else if (target === 'xiaohongshu') {
     const xhsCfg = {
       projectname: 'block-squad-jimu-xhs',
-      appid: 'testXhsAppId',
+      appid: options.appid || existingId || 'testXhsAppId',
       compileType: 'game',
       setting: { es6: true, minified: true, urlCheck: false },
     };
     fs.writeFileSync(path.join(outDir, 'project.config.json'), JSON.stringify(xhsCfg, null, 2) + '\n', 'utf8');
   }
 
-  // 4. Enforce strict 4MB mini-game main package budget
+  // Enforce strict 4MB mini-game main package budget
   const totalBytes = directoryBytes(outDir, ['project.private.config.json']);
   checkBytes(`${target} mini-game`, totalBytes, MINIGAME_MAIN_BUDGET_BYTES);
 
-  // 5. Zip package into release/
-  const zipPath = path.join(root, 'release', `${target}-minigame-${pkg.version}.zip`);
-  if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath);
-  execFileSync(
-    'python',
-    [
-      '-c',
-      [
-        'import os, sys, zipfile',
-        'src, dst = sys.argv[1], sys.argv[2]',
-        'with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:',
-        '    for dp, _, fns in sorted(os.walk(src)):',
-        '        for fn in sorted(fns):',
-        '            full = os.path.join(dp, fn)',
-        '            arc = os.path.relpath(full, src).replace(os.sep, "/")',
-        '            zf.write(full, arc)',
-      ].join('\n'),
-      outDir,
-      zipPath,
-    ],
-    { stdio: 'inherit' }
-  );
-
-  const kb = (fs.statSync(zipPath).size / 1024).toFixed(1);
-  console.log(`Built ${target} mini-game -> ${outDir} & ${zipPath} (${kb} KB)`);
-  return { outDir, zipPath, totalBytes };
+  return totalBytes;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -15,6 +15,7 @@ async function loadProdModule(entryRelPath) {
     write: false,
     format: 'esm',
     platform: 'neutral',
+    loader: { '.css': 'empty' },
     mainFields: ['module', 'main'],
   });
   const code = result.outputFiles[0].text;
@@ -100,15 +101,39 @@ test('UGCSerializer encodes/decodes 15 waves, preserves hero/enemy/core spawns &
 });
 
 test('Mini-game and web portal release artifacts exist and stay under 4.00 MB', () => {
-  for (const dir of ['dist', 'minigame', 'douyin-minigame', 'dist-platforms/xiaohongshu']) {
+  for (const dir of ['dist', 'minigame', 'douyin-minigame']) {
     const full = path.join(root, dir);
     assert.ok(fs.existsSync(full), `Missing build directory: ${dir}`);
-    assert.ok(fs.existsSync(path.join(full, 'index.html')), `Missing index.html in ${dir}`);
-    const bytes = directoryBytes(full);
+    const entry = dir === 'dist' ? 'index.html' : 'game.js';
+    assert.ok(fs.existsSync(path.join(full, entry)), `Missing ${entry} in ${dir}`);
+    if (dir !== 'dist') {
+      assert.match(fs.readFileSync(path.join(full, entry), 'utf8'), /startMiniRally/);
+      assert.ok(fs.existsSync(path.join(full, 'rally.js')));
+    }
+    const bytes = directoryBytes(full, ['project.private.config.json']);
     checkBytes(dir, bytes);
     assert.ok(bytes <= MINIGAME_MAIN_BUDGET_BYTES, `${dir} exceeded 4.00 MB (${bytes} bytes)`);
   }
-  const gameJs = fs.readFileSync(path.join(root, 'minigame', 'game.js'), 'utf8');
-  assert.match(gameJs, /PlatformManager/);
-  assert.match(gameJs, /require\('\.\/assets\/index-/);
+});
+
+test('practice settlement never offers rewards, normal victory still offers doubling', async () => {
+  const { GameApp } = await loadProdModule('src/ui/GameApp.ts');
+  const app = Object.create(GameApp.prototype);
+  app._modalRoot = { querySelector: () => null };
+  const win = {
+    stageName: 'test', stageId: 'ch1_s1', victory: true, starsEarned: 3, starResults: [],
+    coinsReward: 125, crystalsReward: 7, kills: 5, elapsedSec: 41, maxCombo: 3,
+    parries: 2, bricksCollected: 1, evolutionsAwakened: [], seed: 123,
+  };
+  app._isPracticeRun = true;
+  app._showBattleSettlement({ ...win, chestEarned: 'wood' });
+  assert.match(app._modalRoot.innerHTML, /本局不发放奖励/);
+  assert.doesNotMatch(app._modalRoot.innerHTML, /settle-double-btn|settle-coins|\+7 水晶|🎁/);
+  assert.equal(app._lastBattleResult.coinsReward, 0);
+  assert.equal(app._lastBattleResult.chestEarned, null);
+  app._isPracticeRun = false;
+  app._showBattleSettlement(win);
+  assert.match(app._modalRoot.innerHTML, /settle-double-btn/);
+  assert.match(app._modalRoot.innerHTML, /\+125 积木币/);
+  assert.match(app._modalRoot.innerHTML, /\+7 水晶/);
 });

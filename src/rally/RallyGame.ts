@@ -5,6 +5,7 @@ import { platformBridge as bridge } from '../systems/PlatformBridge';
 import { challengeHash, parseChallenge, RallyRecords, RallyResult } from './RallyRecords';
 import { clamp, GATES, LENGTH, lanePart, Part, RallyRun, RunEvent, Side } from './RallyRun';
 import { RallyScene } from './RallyScene';
+import { CanvasScene } from './CanvasScene';
 
 const paths = {
   arrow: 'M5 12h14m-6-6 6 6-6 6',
@@ -39,7 +40,7 @@ interface Options {
 }
 export class RallyGame {
   private run = new RallyRun();
-  private scene: RallyScene;
+  private scene: RallyScene | CanvasScene;
   private view = document.createElement('div');
   private state: State = 'lobby';
   private frame = 0;
@@ -68,7 +69,22 @@ export class RallyGame {
     ui: HTMLElement,
     private options: Options,
   ) {
-    this.scene = new RallyScene(mount);
+    try {
+      this.scene = new RallyScene(mount);
+      mount.querySelector('canvas')?.addEventListener('webglcontextlost', () => {
+        // Preserve the current race, book and input bindings when a mobile browser
+        // reclaims the GPU. Intentional navigation removes this listener first.
+        this.pause();
+        this.scene.dispose();
+        this.scene = new CanvasScene(mount);
+        this.scene.preview(this.preview);
+        if (this.state === 'lobby') this.home();
+        else this.scene.render(this.run, 0, this.state === 'book');
+      }, { once: true, signal: this.abort.signal });
+    } catch (error) {
+      console.warn('3D 场景不可用，切换至 2D 赛道', error);
+      this.scene = new CanvasScene(mount);
+    }
     this.view.className = 'rally';
     ui.appendChild(this.view);
     this.home();
@@ -125,7 +141,9 @@ export class RallyGame {
         </div>
         <div class="rr-start">
           <button class="rr-button primary" data-do="start">${this.challenge ? '接受挑战' : '开始飞驰'}${icon('arrow')}</button>
-          <button class="rr-button dark" data-do="campaign">${icon('brick')} 经典战役 · 车库</button>
+          ${this.scene instanceof CanvasScene
+            ? '<small class="rr-compat">2D 模式 · 经典战役和车库需要 WebGL 2</small>'
+            : `<button class="rr-button dark" data-do="campaign">${icon('brick')} 经典战役 · 车库</button>`}
         </div>
       </div>`;
   }

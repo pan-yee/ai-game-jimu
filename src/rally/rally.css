@@ -739,6 +739,13 @@
   cursor: pointer;
   gap: 7px;
 }
+.rr-compat {
+  color: #fff;
+  font-size: clamp(11px, 2.8vmin, 15px);
+  padding: 7px 12px;
+  background: var(--ink);
+  border-radius: 10px;
+}
 .rr-book ul {
   list-style: none;
   display: grid;
