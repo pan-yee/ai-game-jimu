@@ -30,9 +30,11 @@ import { UGC_THEMES, UGCWorkshopSerializer } from '../systems/UGCSerializer';
 import { platformBridge, VoluntaryAdPlacement } from '../systems/PlatformBridge';
 import { audioManager } from '../audio/AudioManager';
 import { GarageTurntable } from '../engine/GarageTurntable';
+import { RallyGame } from '../rally/RallyGame';
 import { BattleEngine } from '../engine/BattleEngine';
 
 type ScreenId =
+  | 'rally'
   | 'home'
   | 'campaign'
   | 'garage'
@@ -70,6 +72,7 @@ export class GameApp {
   private _ugcBrush: UGCTileID = UGCTileID.LOW_BRICK_WALL;
   private _ugcName = '我的积木要塞';
 
+  private _rally: RallyGame | null = null;
   private _turntable: GarageTurntable | null = null;
   private _battle: BattleEngine | null = null;
   private _currentStage: StageDef | null = null;
@@ -120,7 +123,7 @@ export class GameApp {
     window.addEventListener('keydown', unlockOnce);
 
     this._installMenuPlaytestHook();
-    this.navigate('home');
+    this.navigate('rally');
   }
 
   public showToast(msg: string, tone: 'gold' | 'cyan' | 'red' | 'green' = 'cyan'): void {
@@ -141,6 +144,12 @@ export class GameApp {
     }
 
     switch (screen) {
+      case 'rally':
+        this._rally = new RallyGame(this._viewportRoot, this._uiRoot, {
+          campaign: () => this.navigate('home'),
+          settings: () => this._openSettingsModal(),
+        });
+        break;
       case 'home':
         this._renderHome();
         break;
@@ -168,6 +177,8 @@ export class GameApp {
   }
 
   private _cleanupViews(): void {
+    this._rally?.dispose();
+    this._rally = null;
     this._runSessionToken++;
     if (this._ugcPointerUpHandler) {
       window.removeEventListener('pointerup', this._ugcPointerUpHandler);
@@ -209,10 +220,11 @@ export class GameApp {
             <img src="./assets/ui/app_icon_1.webp" alt="积木小队" />
             <div>
               <div class="brand-title">${pageTitle || '积木小队'}</div>
-              <div class="brand-sub">BLOCK SQUAD · 3D 积木闯关精品版</div>
+              <div class="brand-sub">BLOCK SQUAD · 经典战役</div>
             </div>
           </div>
         </div>
+        <button class="brick-btn yellow sm" data-action="go-rally">极速拼装</button>
         <div class="currency-bar">
           <div class="curr-chip star">★ ${totalStars} / ${maxStars}</div>
           <div class="curr-chip gold">🧱 ${p.coins.toLocaleString()}</div>
@@ -227,6 +239,8 @@ export class GameApp {
   // 1. HOME LOBBY
   // =========================================================================
   private _renderHome(): void {
+    this._turntable?.dispose();
+    this._turntable = null;
     const p = saveManager.profile;
     const stats = evaluateGarageBuild(p.garageLayout);
     const skin = SKINS[p.equippedSkin];
@@ -314,7 +328,7 @@ export class GameApp {
                     <span class="nt-sub">16×16地图分享码</span>
                   </button>
                   <button class="nav-tile" style="grid-column:span 2;" data-action="go-codex">
-                    <span class="nt-title">📖 商业视觉图鉴 & 双人合体画廊</span>
+                    <span class="nt-title">📖 视觉图鉴与合体画廊</span>
                     <span class="nt-sub">浏览 T1-T4 进化树、3D绑骨蓝图、PV 分镜与资料片原画</span>
                   </button>
                 </div>
@@ -1994,7 +2008,7 @@ export class GameApp {
           <input type="checkbox" id="set-shake" ${s.screenShake ? 'checked' : ''} />
         </label>
         <label style="display:flex;justify-content:space-between;align-items:center;font-size:14px;cursor:pointer;">
-          <span>✨ 商业高清抗锯齿渲染</span>
+          <span>✨ 高清抗锯齿渲染</span>
           <input type="checkbox" id="set-hq" ${s.highGraphics ? 'checked' : ''} />
         </label>
         <button class="brick-btn yellow" id="set-close">保存并关闭</button>
@@ -2035,6 +2049,7 @@ export class GameApp {
         });
       });
     };
+    bind('go-rally', () => this.navigate('rally'));
     bind('go-home', () => this.navigate('home'));
     bind('go-campaign', () => this.navigate('campaign'));
     bind('go-garage', () => this.navigate('garage'));

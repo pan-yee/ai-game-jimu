@@ -1,10 +1,10 @@
 {
   "name": "积木小队 · Block Squad",
   "short_name": "积木小队",
-  "description": "3D 物理崩解积木战车闯关肉鸽精品：5×5 自由拼装车库、0.25s 六边盾完美弹反、300 颗粒磁吸龙卷风、六大章节 18 关多部位可拆解 Boss、双人磁吸合体与积木工坊 UGC。",
+  "description": "极速拼装海岛竞速、经典战役、积木车库与地图工坊。",
   "start_url": "./index.html",
   "display": "standalone",
-  "orientation": "landscape",
+  "orientation": "any",
   "background_color": "#0c1426",
   "theme_color": "#0c1426",
   "icons": [

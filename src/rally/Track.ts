@@ -1,0 +1,277 @@
+import * as T from 'three';
+import { BRIDGE, GATES, LENGTH, Part, RallyRun, sideOfSpring } from './RallyRun';
+
+const red = 0xef3946,
+  white = 0xfffefa,
+  blue = 0x0077fa,
+  yellow = 0xffc20e,
+  navy = 0x16284a;
+const matrix = new T.Object3D();
+const paint = new T.Color();
+
+// Batches use forward distance, the same coordinate as the simulation. +Y is up.
+class Batch {
+  readonly mesh: T.InstancedMesh;
+  constructor(parent: T.Group, geo: T.BufferGeometry, mat: T.Material, cap: number) {
+    this.mesh = new T.InstancedMesh(geo, mat, cap);
+    this.mesh.count = 0;
+    this.mesh.frustumCulled = false;
+    parent.add(this.mesh);
+  }
+  put(
+    x: number,
+    y: number,
+    d: number,
+    w: number,
+    h: number,
+    l: number,
+    color: number,
+    ry = 0,
+    rz = 0,
+    rx = 0,
+  ) {
+    matrix.position.set(x, y, -d);
+    matrix.rotation.set(rx, ry, rz);
+    matrix.scale.set(w, h, l);
+    matrix.updateMatrix();
+    this.mesh.setMatrixAt(this.mesh.count, matrix.matrix);
+    this.mesh.setColorAt(this.mesh.count++, paint.setHex(color));
+  }
+  upload() {
+    this.mesh.instanceMatrix.needsUpdate = true;
+    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+  }
+}
+
+export class Track {
+  readonly root = new T.Group();
+  private sections: T.Group[] = [];
+  private box = new T.BoxGeometry();
+  private disc = new T.CylinderGeometry(0.5, 0.5, 1, 12);
+  private mat = new T.MeshStandardMaterial({ roughness: 0.48 });
+  private lit = new T.MeshBasicMaterial();
+  private props = new Batch(this.root, this.box, this.mat, 600);
+  private studs = new Batch(this.root, this.disc, this.mat, 600);
+  private gleam = new Batch(this.root, this.box, this.lit, 400);
+  private pad = new T.Group();
+
+  constructor() {
+    for (let start = -12; start < LENGTH + 16; start += 30) this.section(start);
+    this.root.add(this.pad);
+    // Showroom turntable, removed the moment the race starts.
+    const stand = new Batch(this.pad, this.disc, this.mat, 6);
+    stand.put(0, 0.12, 0, 6.35, 0.27, 6.35, navy);
+    stand.put(0, 0.26, 0, 6.22, 0.1, 6.22, 0xffa403);
+    stand.put(0, 0.37, 0, 6.18, 0.14, 6.18, yellow);
+    stand.put(0, 0.44, 0, 5.73, 0.04, 5.73, 0xffec99);
+    const line = new Batch(this.pad, this.box, this.mat, 64);
+    for (let j = 0; j < 32; j++) {
+      const a = (j * Math.PI) / 16;
+      line.put(2.64 * Math.sin(a), 0.47, -2.64 * Math.cos(a), 0.21, 0.025, 0.27, j % 2 ? navy : white, a);
+    }
+    for (let i = -4; i <= 4; i++)
+      for (const s of [-1, 1]) {
+        line.put(s * 5, 0.04, i * 0.98, 1, 0.08, 0.98, i % 2 ? white : navy);
+        line.put(s * 6, 0.04, i * 0.98, 1, 0.08, 0.98, i % 2 ? navy : white);
+      }
+  }
+
+  private section(start: number) {
+    const g = new T.Group();
+    this.sections.push(g);
+    this.root.add(g);
+    g.userData.start = start;
+    const boxes = new Batch(g, this.box, this.mat, 620);
+    const dots = new Batch(g, this.disc, this.mat, 520);
+    for (let d = start; d < start + 30; d += 2) {
+      const mid = d + 1;
+      const gate = GATES.findIndex((v) => mid >= v && mid < v + BRIDGE.merge);
+      const delta = mid - GATES[gate];
+      const split = gate >= 0 ? sideOfSpring(gate) : 0;
+      for (const side of [-1, 1]) {
+        const spring = side === split;
+        const sand = side === -split && delta >= 12;
+        if (spring && delta >= BRIDGE.near && delta < BRIDGE.far) continue;
+        const stripe = (d / 2) % 2 === 0;
+        const xx = 3.5 * side;
+        // Cream moulded roadway, contrasting route markings and red toy curbs.
+        boxes.put(
+          xx,
+          -0.26,
+          mid,
+          6.995,
+          0.52,
+          1.995,
+          sand ? (stripe ? 0xf3ac44 : 0xf8bd5b) : stripe ? 0xece6d3 : 0xe6dfc9,
+        );
+        boxes.put(side * 6.89, -0.52, mid, 0.46, 0.8, 2, blue);
+        boxes.put(side * 6.88, 0.055, mid, 0.55, 0.18, 1.99, stripe ? red : white);
+        boxes.put(side * 6.4, 0.012, mid, 0.13, 0.025, 2, white);
+        for (let k = 0; k < 3; k++) {
+          dots.put(side * 6.88, 0.162, d + 0.34 + 0.66 * k, 0.27, 0.07, 0.27, stripe ? red : white);
+          dots.put(side * 6, 0.012, d + 0.34 + 0.66 * k, 0.37, 0.047, 0.37, sand ? 0xe29d38 : 0xd4ceb8);
+        }
+        if (gate >= 0) {
+          const band = spring ? yellow : blue;
+          boxes.put(side * 0.24, 0.08, mid, 0.48, 0.17, 2, band);
+          boxes.put(side * 5.68, 0.016, mid, 0.13, 0.03, 2, band);
+          if (stripe) dots.put(side * 0.24, 0.19, mid, 0.28, 0.08, 0.28, band);
+        } else if (stripe && side === 1) {
+          for (const x of [-1.85, 1.85]) boxes.put(x, 0.016, mid, 0.13, 0.03, 1.65, white);
+        }
+        if (sand) {
+          for (let j = 0; j < 6; j++) {
+            const x = side * (0.65 + ((d * 157 + j * 41) % 96) / 20);
+            dots.put(x, 0.02, d + 0.2 + (j % 3) * 0.78, 0.22, 0.05, 0.25, j % 2 ? 0xf8d882 : 0xd99030);
+          }
+        }
+        if (spring && delta >= 12 && delta < 20) {
+          boxes.put(xx, 0.025, mid, 5.7, 0.055, 1.999, yellow);
+          for (const dir of [-1, 1])
+            boxes.put(xx + dir * 1.17, 0.063, mid, 2.65, 0.02, 0.56, white, -dir * 0.4);
+        }
+        if (d % 8 === 0) {
+          boxes.put(side * 6.55, -2, mid, 0.82, 3.7, 1.16, 0x24548c);
+          boxes.put(side * 6.9, 0.46, mid, 0.21, 0.86, 0.22, white);
+          boxes.put(side * 6.9, 0.94, mid, 0.24, 0.3, 0.26, red);
+        }
+        if (d > 5 && d % 20 === 4) {
+          boxes.put(side * 7, 0.99, mid, 0.1, 2.2, 0.1, navy);
+          boxes.put(side * 7.56, 1.8, mid, 1.06, 0.58, 0.085, d % 40 === 4 ? red : blue);
+          boxes.put(side * 7.4, 1.82, mid, 0.14, 0.6, 0.1, white);
+        }
+      }
+      if (d === LENGTH || d === 0) {
+        for (let row = 0; row < 2; row++)
+          for (let k = -7; k < 7; k++)
+            boxes.put(k + 0.5, 0.029, d + 0.5 + row, 1, 0.05, 1, (row + k) % 2 ? navy : white);
+        if (d === LENGTH) {
+          for (const s of [-1, 1]) {
+            boxes.put(s * 6.3, 2.65, d, 0.7, 5.3, 0.7, navy);
+            for (let j = 0; j < 6; j++)
+              boxes.put(s * 6.3, 0.55 + j * 0.8, d, 0.78, 0.77, 0.78, j % 2 ? white : red);
+          }
+          for (let i = 0; i < 20; i++)
+            for (let j = 0; j < 2; j++)
+              boxes.put(
+                (i - 9.5) * 0.69,
+                5.35 + j * 0.68,
+                d,
+                0.69,
+                0.68,
+                0.52,
+                (i + j) % 2 ? white : navy,
+              );
+          boxes.put(0, 6.48, d, 14, 0.25, 0.75, yellow);
+        }
+      }
+    }
+  }
+
+  update(run: RallyRun, time: number, showroom: boolean) {
+    for (const g of this.sections) {
+      const d = g.userData.start - run.d;
+      g.visible = d > -48 && d < (showroom ? 28 : 74);
+    }
+    this.pad.visible = showroom;
+    const b = this.props,
+      c = this.studs,
+      light = this.gleam;
+    b.mesh.count = c.mesh.count = light.mesh.count = 0;
+    if (!showroom) {
+      for (const item of run.items) {
+        if (item.d > run.d + 54) break;
+        if (item.d < run.d - 6 || item.used) continue;
+        const { x, d, kind } = item;
+        if (kind === 'brick') {
+          const y = item.y + 0.84 + 0.115 * Math.sin(time * 3 + d);
+          const angle = time * 2.4 + d;
+          if (!item.y) c.put(x, 0.036, d, 1.18, 0.02, 0.76, 0xc1a771);
+          b.put(x, y, d, 0.92, 0.45, 0.52, 0xffae00, angle);
+          b.put(x, y + 0.08, d, 0.93, 0.24, 0.53, 0xffdf12, angle);
+          for (const dir of [-1, 1])
+            c.put(
+              x + dir * 0.22 * Math.cos(angle),
+              y + 0.295,
+              d + dir * 0.22 * Math.sin(angle),
+              0.31,
+              0.15,
+              0.31,
+              0xffdd27,
+            );
+          if (Math.sin(time * 5 + d) > 0.57) {
+            light.put(x + 0.47, y + 0.55, d, 0.32, 0.052, 0.052, 0xfffcdc);
+            light.put(x + 0.47, y + 0.55, d, 0.052, 0.42, 0.052, white);
+          }
+        } else if (kind === 'barrier') {
+          b.put(x, 0.06, d, 2.78, 0.12, 1.3, 0xae8c71);
+          b.put(x, 0.29, d, 2.64, 0.4, 1.19, navy);
+          b.put(x, 0.83, d, 2.48, 0.92, 0.9, red);
+          for (let i = -1; i < 2; i++) {
+            b.put(x + i * 0.8, 0.85, d - 0.463, 0.35, 0.91, 0.036, white, 0, -0.42);
+            c.put(x + i * 0.8, 1.37, d, 0.46, 0.18, 0.48, red);
+          }
+          for (const s of [-1, 1]) light.put(x + s * 1.15, 1.16, d - 0.48, 0.12, 0.2, 0.08, 0xffcf38);
+        } else {
+          b.put(x, 0.06, d, 3.1, 0.12, 4, 0x00979a);
+          for (const s of [-1, 1])
+            for (let j = -1; j <= 1; j++)
+              light.put(x + s * 0.62, 0.14, d + j * 1.24, 1.46, 0.04, 0.42, 0x8bffda, -s * 0.52);
+        }
+      }
+      for (let i = run.route.length; i < GATES.length; i++) {
+        if (GATES[i] - run.d > 55) break;
+        const s = sideOfSpring(i);
+        this.token(3.5 * s, GATES[i], 'spring', time, run.pending === s);
+        this.token(-3.5 * s, GATES[i], 'wide', time, run.pending === -s);
+      }
+    }
+    b.upload();
+    c.upload();
+    light.upload();
+  }
+  private token(x: number, d: number, part: Part, t: number, selected: boolean) {
+    const b = this.props,
+      c = this.studs;
+    const spring = part === 'spring';
+    const color = spring ? yellow : blue;
+    const y = 1.85 + 0.18 * Math.sin(t * 3);
+    c.put(x, 0.105, d, 4.7, 0.2, 4.7, color);
+    c.put(x, 0.22, d, 4.15, 0.07, 4.15, selected ? white : navy);
+    c.put(x, 0.29, d, 3.65, 0.09, 3.65, color);
+    for (const side of [-1, 1]) {
+      b.put(x + side * 2.66, 1.65, d, 0.28, 3.3, 0.29, color);
+      b.put(x + side * 2.66, 3.34, d, 0.39, 0.21, 0.39, white);
+    }
+    if (spring) {
+      for (const dir of [-1, 1]) {
+        b.put(x, y + dir * 1.05, d, 2.4, 0.33, 1.52, 0xf2780d);
+        b.put(x, y + dir * 1.05 + 0.09, d, 2.4, 0.24, 1.53, yellow);
+        for (const sx of [-0.72, 0, 0.72])
+          c.put(x + sx, y + dir * 1.05 + 0.27, d, 0.42, 0.13, 0.44, yellow);
+      }
+      for (let j = 0; j < 3; j++) {
+        b.put(x, y - 0.6 + j * 0.61, d, 1.85, 0.26, 0.38, yellow, 0, 0.28);
+        b.put(x, y - 0.32 + j * 0.61, d + 0.37, 1.85, 0.23, 0.32, 0xf5860d, 0, -0.28);
+      }
+    } else {
+      c.put(x, y, d, 2.56, 0.92, 2.56, navy, 0, 0, Math.PI / 2);
+      for (let i = 0; i < 12; i++) {
+        const a = (i * Math.PI) / 6 + t * 0.9;
+        b.put(x + Math.cos(a) * 1.21, y + Math.sin(a) * 1.21, d, 0.28, 0.48, 1.03, 0x223555, 0, a);
+      }
+      c.put(x, y, d - 0.49, 1.93, 0.12, 1.93, 0x00cbff, 0, 0, Math.PI / 2);
+      c.put(x, y, d - 0.58, 1.54, 0.12, 1.54, blue, 0, 0, Math.PI / 2);
+      c.put(x, y, d - 0.66, 0.87, 0.14, 0.87, white, 0, 0, Math.PI / 2);
+    }
+  }
+  dispose() {
+    this.root.traverse((o) => {
+      if (o instanceof T.InstancedMesh) o.dispose();
+    });
+    this.box.dispose();
+    this.disc.dispose();
+    this.mat.dispose();
+    this.lit.dispose();
+  }
+}

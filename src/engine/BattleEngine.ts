@@ -1030,7 +1030,7 @@ export class BattleEngine {
         name: '应急复合装甲',
         subtitle: '护盾加固',
         desc: '立即补充 35% 生命并重置六边盾冷却！',
-        icon: './assets/weapons/hex_shield.webp',
+        icon: './assets/cards/skill_hex_shield.webp',
         accent: '#facc15',
         currentLevel: 1,
         nextLevel: 1,

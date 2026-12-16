@@ -1,0 +1,216 @@
+import type { RallyResult } from './RallyRecords';
+
+export type Part = 'spring' | 'wide';
+export type Side = -1 | 1;
+export type RunEvent = 'spring' | 'wide' | 'jump' | 'land' | 'brick' | 'hit' | 'boost' | 'sand' | 'bank';
+export const LENGTH = 366;
+export const GATES = [32, 146, 260];
+export const BRIDGE = { launch: 18, near: 20, far: 34, land: 37, merge: 54 };
+export const sideOfSpring = (index: number): Side => (index === 1 ? 1 : -1);
+export const lanePart = (index: number, side: Side): Part =>
+  side === sideOfSpring(index) ? 'spring' : 'wide';
+export const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
+export function jumpHeight(d: number) {
+  const u = clamp((d - BRIDGE.launch) / (BRIDGE.land - BRIDGE.launch), 0, 1);
+  return 4 * 3.8 * u * (1 - u);
+}
+
+export interface TrackItem {
+  kind: 'brick' | 'barrier' | 'boost';
+  x: number;
+  d: number;
+  y: number;
+  used: boolean;
+}
+
+// Distances also drive the scenery, so changing a split never desynchronises its pickups.
+export function courseItems(): TrackItem[] {
+  const items: TrackItem[] = [];
+  const place = (d: number, x: number, kind: TrackItem['kind'] = 'brick', y = 0) =>
+    items.push({ kind, d, x, y, used: false });
+  for (let i = 0; i < 5; i++) place(6 + i * 3, 0);
+  GATES.forEach((gate, i) => {
+    const s = sideOfSpring(i);
+    for (let j = 0; j < 9; j++) {
+      const offset = 6 + 5 * j;
+      place(gate + offset, s * 3.5, 'brick', jumpHeight(offset));
+    }
+    for (let j = 0; j < 17; j++) {
+      const offset = 5 + j * 2.75;
+      const wave = Math.sin(((offset - 5) * Math.PI) / 21);
+      place(gate + offset, -s * (3.5 + wave * (1.3 + i * 0.25)));
+    }
+    // Cross to the bonus strip or stay outside. The red blocks always leave room.
+    const dir = i === 2 ? -1 : 1;
+    place(gate + 63, 0, 'barrier');
+    place(gate + 67, -dir * 3.7, 'boost');
+    for (let j = 0; j < 5; j++) place(gate + 69 + j * 3.2, dir * (j - 2) * 1.78);
+    place(gate + 84, -dir * 3.6, 'barrier');
+    if (i !== 0) place(gate + 84, 0, 'barrier');
+    place(gate + 90, dir * 3.6, 'boost');
+    if (i === 2) for (let j = 0; j < 4; j++) place(gate + 94 + 3 * j, 3.6 * dir);
+  });
+  return items.sort((a, b) => a.d - b.d);
+}
+
+export class RallyRun {
+  readonly items = courseItems();
+  x = 0;
+  yaw = 0;
+  d = 0;
+  air = 0;
+  speed = 0;
+  time = 0;
+  bricks = 0;
+  hits = 0;
+  streak = 0;
+  maxStreak = 0;
+  boost = 0;
+  slow = 0;
+  route = '';
+  part: Part | null = null;
+  lane: Side | null = null;
+  pending: Side | null = null;
+  target = 0;
+  bank = 0;
+  private nextItem = 0;
+
+  constructor(
+    private readonly notify: (event: RunEvent) => void = () => {},
+    private readonly automatic = false,
+  ) {}
+
+  get waitingGate() {
+    const i = this.route.length;
+    return i < GATES.length && this.d >= GATES[i] - 26 ? i : -1;
+  }
+  get offset() {
+    return this.route.length ? this.d - GATES[this.route.length - 1] : -100;
+  }
+  get onSand() {
+    return this.part === 'wide' && this.offset >= 12 && this.offset < BRIDGE.merge;
+  }
+  get finished() {
+    return this.d >= LENGTH;
+  }
+  get crashed() {
+    return this.hits >= 3;
+  }
+  get over() {
+    return this.finished || this.crashed;
+  }
+  get score() {
+    return Math.round(
+      this.bricks * 20 +
+        this.bank +
+        (this.finished ? Math.max(0, 60 - this.time) * 38 + (3 - this.hits) * 100 : 0),
+    );
+  }
+  get result(): RallyResult {
+    return {
+      seconds: Math.round(this.time * 100) / 100,
+      bricks: this.bricks,
+      hits: this.hits,
+      score: this.score,
+      route: this.route,
+    };
+  }
+
+  choose(side: Side) {
+    if (this.pending && GATES[this.route.length] - this.d < 5) return;
+    if (this.waitingGate >= 0 && !this.automatic && !this.over) {
+      this.pending = side;
+      this.target = side * 3.5;
+    }
+  }
+  steer(x: number) {
+    if (this.waitingGate >= 0 && Math.abs(x) >= 1.1) this.choose(x < 0 ? -1 : 1);
+    else this.target = clamp(x, -5.85, 5.85);
+  }
+  // Substeps keep input response, landing and swept pickup tests stable on slower phones.
+  advance(seconds: number) {
+    while (seconds > 1e-8 && !this.over) {
+      const dt = Math.min(seconds, 1 / 90);
+      this.step(dt);
+      seconds -= dt;
+    }
+  }
+  private step(dt: number) {
+    if (this.speed > 0.01 || this.d === 0) this.time += dt;
+    const gate = this.waitingGate;
+    if (gate >= 0 && this.automatic) this.pending = gate === 2 ? 1 : -1;
+    const oldD = this.d;
+    this.slow = Math.max(0, this.slow - dt);
+    this.boost = Math.max(0, this.boost - dt);
+    const base = this.onSand
+      ? 7.5
+      : this.part === 'spring' && this.lane
+        ? 10.6
+        : 8.3 + this.route.length * 0.36;
+    const cruising = this.slow ? 3 : base + (this.boost ? 4.6 : 0);
+    this.speed += (cruising - this.speed) * (1 - Math.exp(-dt * 6));
+    // A player who hasn't made a choice can still read both signs. The timer stops once the car is stationary.
+    if (gate >= 0 && !this.pending) {
+      this.speed = Math.min(this.speed, Math.max(0, (GATES[gate] - this.d - 5) * 2));
+    }
+    this.d = Math.min(LENGTH, this.d + this.speed * dt);
+    const aim = this.pending ? this.pending * 3.5 : this.target;
+    const bounded = this.lane ? this.lane * clamp(aim * this.lane, 1.5, 5.75) : aim;
+    const move = clamp((bounded - this.x) * 10, -13, 13);
+    this.yaw += (move / 13 - this.yaw) * (1 - Math.exp(-dt * 10));
+    this.x += move * dt;
+    if (gate >= 0 && this.pending && this.d >= GATES[gate]) {
+      this.lane = this.pending;
+      this.pending = null;
+      this.target = this.lane * 3.5;
+      this.x = this.lane * clamp(this.lane * this.x, 1.5, 5.75);
+      this.part = lanePart(gate, this.lane);
+      this.route += this.part === 'spring' ? 'S' : 'W';
+      this.notify(this.part);
+    }
+    if (this.lane) {
+      const at = (offset: number) =>
+        oldD < GATES[this.route.length - 1] + offset && this.offset >= offset;
+      if (this.part === 'spring') {
+        this.air = jumpHeight(this.offset);
+        if (at(BRIDGE.launch)) this.notify('jump');
+        if (at(BRIDGE.land)) this.notify('land');
+      } else if (at(12)) this.notify('sand');
+      if (at(BRIDGE.merge)) {
+        this.lane = null;
+        this.target = this.x;
+      }
+    }
+    // A single ordered cursor means a brick cannot be scored twice.
+    while (this.nextItem < this.items.length) {
+      const item = this.items[this.nextItem];
+      const margin = item.kind === 'brick' ? 0.35 : 1.1;
+      if (item.d > this.d + margin) break;
+      this.nextItem++;
+      const radius =
+        item.kind === 'barrier' ? 1.95 : item.kind === 'boost' ? 2 : this.onSand ? 1.65 : 1.4;
+      if (Math.abs(this.x - item.x) > radius || Math.abs(this.air - item.y) > 1) {
+        if (item.kind === 'brick' && (!this.lane || item.x * this.lane > 0)) this.streak = 0;
+        continue;
+      }
+      item.used = true;
+      if (item.kind === 'barrier') {
+        if (this.slow > 0) continue; // A wide obstacle can occupy two adjoining blocks.
+        this.hits++;
+        this.streak = this.boost = 0;
+        this.slow = 0.9;
+        this.notify('hit');
+      } else if (item.kind === 'boost') {
+        this.boost = 1.35;
+        this.bank += 80;
+        this.notify('boost');
+      } else {
+        this.bricks++;
+        this.maxStreak = Math.max(this.maxStreak, ++this.streak);
+        const chain = this.streak % 5 === 0;
+        if (chain) this.bank += 50;
+        this.notify(chain ? 'bank' : 'brick');
+      }
+    }
+  }
+}
