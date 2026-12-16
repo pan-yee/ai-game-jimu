@@ -1,3 +1,4 @@
+// Compatibility suite for v1 challenges. Current rules live in rally-v2.test.mjs.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import path from 'node:path';
@@ -20,7 +21,7 @@ const { challengeHash, parseChallenge } = await loadModule('RallyRecords');
 // Drive through the actual gates. No teleports, direct state writes or injected pickups.
 function play(route, { fps = 60, automatic = false, steer = takeBoosts } = {}) {
   const events = [];
-  const run = new RallyRun((e) => events.push(e), automatic);
+  const run = new RallyRun((e) => events.push(e), automatic, null);
   let peak = 0;
   let sand = 0;
   for (let i = 0; i < fps * 90 && !run.over; i++) {
@@ -46,7 +47,7 @@ function takeBoosts(run, direction) {
 }
 
 test('the first gate waits for a choice, accepts steering and constrains the car to its chosen lane', () => {
-  const run = new RallyRun();
+  const run = new RallyRun(undefined,false,null);
   run.choose(1);
   assert.equal(run.pending, null);
   for (let frame = 0; frame < 60 * 12; frame++) run.advance(1 / 60);
@@ -139,7 +140,7 @@ test('10 to 144 fps retains the same route, event sequence and pickup totals', (
 });
 
 test('route lock prevents a last-second change that would teleport to the opposite lane', () => {
-  const run = new RallyRun();
+  const run = new RallyRun(undefined,false,null);
   for (let frame = 0; frame < 600 && run.d < GATES[0] - 3; frame++) {
     if (run.waitingGate === 0) run.choose(-1);
     run.advance(1 / 60);

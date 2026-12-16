@@ -14,7 +14,10 @@ const SAND = 0xffd37c;
 function makeSea(length: number) {
   const material = new THREE.ShaderMaterial({
     fog: true,
-    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { clock: { value: 0 } }]),
+    uniforms: THREE.UniformsUtils.merge([
+      THREE.UniformsLib.fog,
+      { clock: { value: 0 }, biome: { value: 0 } },
+    ]),
     vertexShader: `
       varying vec2 ocean;
       #include <fog_pars_vertex>
@@ -28,6 +31,7 @@ function makeSea(length: number) {
     fragmentShader: `
       varying vec2 ocean;
       uniform float clock;
+      uniform float biome;
       #include <fog_pars_fragment>
       void main() {
         vec2 p = ocean;
@@ -45,6 +49,8 @@ function makeSea(length: number) {
         vec2 edge = abs(fract(tile) - vec2(.5, .2 + seed * .6));
         float spark = 1. - smoothstep(.11, .17, edge.x + edge.y * 4.1);
         color = mix(color, vec3(.87,1.,1.), spark * (.14 + .82 * pulse));
+        if(biome>1.5) color=mix(vec3(.65,.035,.008),vec3(1.,.58,.025),.45+.33*bands+.2*drift);
+        else if(biome>.5)color=mix(vec3(.1,.42,.79),vec3(.73,.99,1.),.47+.32*bands+spark*.18);
         gl_FragColor = vec4(color, 1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -94,11 +100,7 @@ class Scenery {
     for (const key of Object.keys(this.parts) as ShapeName[]) {
       const parts = this.parts[key];
       if (!parts.length) continue;
-      const batch = new THREE.InstancedMesh(
-        shapes[key],
-        key === 'cloud' ? cloud : material,
-        parts.length,
-      );
+      const batch = new THREE.InstancedMesh(shapes[key], key === 'cloud' ? cloud : material, parts.length);
       const tint = new THREE.Color();
       parts.forEach(({ matrix, color }, i) => {
         batch.setMatrixAt(i, matrix);
@@ -218,16 +220,7 @@ class Scenery {
     for (let i = 0; i < 8; i++) {
       const a = (i * TAU) / 8;
       this.put('round', INK, x + Math.sin(a) * 0.79, y + 0.76, z + Math.cos(a) * 0.79, 0.14, 1.3, 0.14);
-      this.put(
-        'round',
-        WHITE,
-        x + Math.sin(a) * 1.34,
-        y + 0.38,
-        z + Math.cos(a) * 1.34,
-        0.11,
-        0.64,
-        0.11,
-      );
+      this.put('round', WHITE, x + Math.sin(a) * 1.34, y + 0.38, z + Math.cos(a) * 1.34, 0.11, 0.64, 0.11);
     }
     this.put('round', RED, x, y + 1.45, z, 2.29, 0.29, 2.29);
     this.put('slope', RED, x, y + 1.79, z, 1.6, 0.4, 1.6);
@@ -341,11 +334,12 @@ export class Islands {
     this.update(0, 0);
   }
 
-  update(distance: number, time: number): void {
+  update(distance: number, time: number, biome = 0): void {
+    this.sea.material.uniforms.biome.value = biome;
     this.sea.material.uniforms.clock.value = time;
     for (let i = 0; i < this.sections.length; i++) {
       const start = (i - 1) * SECTION;
-      this.sections[i].visible = start - distance < 95 && distance - start < SECTION + 24;
+      this.sections[i].visible = !biome && start - distance < 95 && distance - start < SECTION + 24;
     }
   }
 

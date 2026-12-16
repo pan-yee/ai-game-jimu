@@ -39,7 +39,7 @@ export function buildTarget(target, options = {}) {
         '        for fn in sorted(fns):',
         '            full = os.path.join(dp, fn)',
         '            arc = os.path.relpath(full, src).replace(os.sep, "/")',
-        '            if arc in {"rally.js","game.js","game.json","PlatformManager.js","project.config.json","project.tt.json","og-cover.jpg","audio/bgm_battle.mp3","audio/bgm_lobby.mp3","audio/bgm_boss.mp3","atlas/cars.webp","atlas/track.webp","atlas/vertical.webp"}:',
+        '            if arc in {"rally.js","game.js","game.json","PlatformManager.js","project.config.json","project.tt.json","og-cover.jpg","audio/bgm_battle.mp3","audio/bgm_lobby.mp3","audio/bgm_boss.mp3","atlas/cars.webp","atlas/fleet.webp","atlas/track.webp","atlas/vertical.webp"}:',
         '                zf.write(full, arc)',
       ].join('\n'),
       outDir,
@@ -70,7 +70,7 @@ export function writeMiniPackage(target, outDir, options = {}) {
   fs.writeFileSync(path.join(outDir, 'rally.js'), bundle);
   fs.copyFileSync(path.join(publicDir, 'og-cover.jpg'), path.join(outDir, 'og-cover.jpg'));
   fs.mkdirSync(path.join(outDir,'atlas'), { recursive: true });
-  for (const file of ['cars.webp','track.webp','vertical.webp']) {
+  for (const file of ['cars.webp','fleet.webp','track.webp','vertical.webp']) {
     fs.copyFileSync(path.join(root,'src/minigame/atlas',file), path.join(outDir,'atlas',file));
   }
   fs.mkdirSync(path.join(outDir, 'audio'), { recursive: true });
@@ -85,7 +85,7 @@ export function writeMiniPackage(target, outDir, options = {}) {
 const { PlatformManager } = require('./PlatformManager');
 const sdk = typeof ${sdkGlobal} !== 'undefined' ? ${sdkGlobal} : null;
 const pm = new PlatformManager('${target}', sdk);
-pm.initShare('积木小队 · 极速拼装！弹簧跳断桥，宽胎闯沙滩，你能跑出几条路线？', './og-cover.jpg');
+pm.initShare('积木小队 · 疯狂造车！拼装赛车冲破城堡，你能穿过六道绿门吗？', './og-cover.jpg');
 if (typeof globalThis !== 'undefined') {
   globalThis.__BLOCK_SQUAD_PLATFORM__ = pm;
 }

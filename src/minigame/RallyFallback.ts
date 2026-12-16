@@ -1,3 +1,4 @@
+import { spriteIndex, paints, STOCK } from '../rally/Workshop';
 import { drawTrack } from '../rally/CanvasTrack';
 import { Part, RallyRun, RunEvent, clamp } from '../rally/RallyRun';
 
@@ -6,6 +7,7 @@ import { Part, RallyRun, RunEvent, clamp } from '../rally/RallyRun';
 type Fragment = { x: number; y: number; vx: number; vy: number; age: number; color: string };
 export class RallyFallback {
   private cars?: HTMLImageElement;
+  private fleet?: HTMLImageElement;
   private landscape?: HTMLImageElement;
   private portrait?: HTMLImageElement;
   private pieces: Fragment[] = [];
@@ -26,6 +28,7 @@ export class RallyFallback {
         /* Procedural fallback remains playable without image decoders. */
       }
     };
+    load('fleet', (art) => (this.fleet = art));
     load('cars', (art) => (this.cars = art));
     load('track', (art) => (this.landscape = art));
     load('vertical', (art) => (this.portrait = art));
@@ -65,7 +68,14 @@ export class RallyFallback {
     this.snap = Math.max(0, this.snap - dt);
     const wide = w >= h * 1.13,
       bg = wide ? this.landscape : this.portrait,
-      art = this.cars;
+      fleet = !!run.build && !lobby,
+      art = run.crashed
+        ? undefined
+        : fleet
+          ? this.fleet
+          : run.build && lobby && run.build.design !== STOCK
+            ? undefined
+            : this.cars;
     const center = wide ? w * 0.685 : w / 2;
     const size = Math.min(w / 16, h / 10);
     const x = lobby ? center : w / 2 + run.x * size;
@@ -76,10 +86,12 @@ export class RallyFallback {
       (preview === 'spring' ? 20 : 0) +
       (((Math.round(((angle + 0.245 * Math.sin(this.clock * 0.63)) * 10) / Math.PI) % 20) + 20) % 20);
     const frameRace =
-      40 + (run.part === 'wide' ? 8 : run.part === 'spring' ? 16 : 0) + clamp(4 - Math.round(run.yaw * 4), 0, 7);
+      40 +
+      (run.part === 'wide' ? 8 : run.part === 'spring' ? 16 : 0) +
+      clamp(4 - Math.round(run.yaw * 4), 0, 7);
     const frame = lobby ? frameLobby : frameRace;
     try {
-      if (lobby && art && bg) {
+      if (lobby && art && bg && !run.build?.course) {
         c.drawImage(bg, 0, 0, w, h);
         for (let i = 0; i < 12; i++) {
           const px = (((i * 101 + 0.8 * this.clock) % 139) / 139) * w,
@@ -88,7 +100,17 @@ export class RallyFallback {
           c.fillRect(px, py, sw * 0.033, 1.7);
         }
       } else
-        drawTrack(c, w, h, run, lobby, preview, 0.08 * Math.sin(this.clock * 1.4 + angle), this.clock, !!art);
+        drawTrack(
+          c,
+          w,
+          h,
+          run,
+          lobby,
+          preview,
+          0.08 * Math.sin(this.clock * 1.4 + angle),
+          this.clock,
+          !!art,
+        );
       if (art) {
         c.save();
         try {
@@ -104,23 +126,41 @@ export class RallyFallback {
             c.restore();
           }
           c.rotate(lobby ? 0 : 0.073 * run.yaw);
-          c.drawImage(
-            art,
-            (frame % 8) * 256,
-            Math.floor(frame / 8) * 224,
-            256,
-            224,
-            -sw / 2,
-            -sw * 0.4375,
-            sw,
-            sw * 0.875,
-          );
+          if (fleet && run.build) {
+            const paint = +run.build.design[0],
+              id = spriteIndex(run.route, run.hits, paint);
+            const scale = size / 27;
+            c.scale(scale, scale);
+            c.drawImage(art, (id % 14) * 192, Math.floor(id / 14) * 144, 192, 144, -96, -72, 192, 144);
+            const roof = run.route ? (run.wheels === 1 ? -44 : -36) : -22;
+            for (let i = 0; i < 15; i++)
+              for (let n = 0; n < +run.build.design[i + 1]; n++) {
+                c.fillStyle = [paints[paint], '#fff', '#ffcd22'][n];
+                const dx = ((i % 5) - 2) * 8 - 4,
+                  dy = roof + Math.floor(i / 5) * 5 - n * 5;
+                c.fillRect(dx, dy, 8, 6);
+                c.fillStyle = '#ffffff80';
+                c.fillRect(dx, dy, 8, 1);
+              }
+          } else
+            c.drawImage(
+              art,
+              (frame % 8) * 256,
+              Math.floor(frame / 8) * 224,
+              256,
+              224,
+              -sw / 2,
+              -sw * 0.4375,
+              sw,
+              sw * 0.875,
+            );
         } finally {
           c.restore();
         }
       }
     } catch {
-      this.cars = undefined;
+      if (fleet) this.fleet = undefined;
+      else this.cars = undefined;
       drawTrack(c, w, h, run, lobby, preview, 0.08 * Math.sin(this.clock * 1.4 + angle), this.clock);
     }
     for (let i = this.pieces.length - 1; i >= 0; i--) {

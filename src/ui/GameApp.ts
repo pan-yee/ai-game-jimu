@@ -224,7 +224,7 @@ export class GameApp {
             </div>
           </div>
         </div>
-        <button class="brick-btn yellow sm" data-action="go-rally">极速拼装</button>
+        <button class="brick-btn yellow sm" data-action="go-rally">疯狂造车</button>
         <div class="currency-bar">
           <div class="curr-chip star">★ ${totalStars} / ${maxStars}</div>
           <div class="curr-chip gold">🧱 ${p.coins.toLocaleString()}</div>

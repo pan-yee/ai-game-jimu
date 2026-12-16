@@ -1,4 +1,7 @@
+import { Playtest } from './Playtest';
+import { Build, validBuild } from './Workshop';
 export type RallyResult = {
+  build?: Build;
   seconds: number;
   bricks: number;
   hits: number;
@@ -34,22 +37,34 @@ function validResult(value: unknown): value is RallyResult {
     r.seconds <= 180 &&
     count(r.bricks, 300) &&
     count(r.hits, 50) &&
-    count(r.score, 10000)
+    count(r.score, 10000) &&
+    (r.build === undefined || validBuild(r.build))
   );
 }
 
-// Version 1 identifies this course. A link is a friendly target, never a local record.
+// v1 carries the original island rules. v2 adds a course and a bounded cosmetic design.
 export function challengeHash(r: RallyResult): string {
   if (!validResult(r)) return '';
-  return '#rally=1-' + [r.route, r.seconds, r.bricks, r.hits, r.score].join('-');
+  const prefix = r.build ? '2-' + r.build.course + '-' + r.build.design + '-' : '1-';
+  return '#rally=' + prefix + [r.route, r.seconds, r.bricks, r.hits, r.score].join('-');
 }
 
 export function parseChallenge(hash: string): RallyResult | null {
   if (typeof hash !== 'string' || hash.length > 64) return null;
-  const match = /^#?rally=1-([SW]{3})-(\d{2,3}(?:\.\d{1,16})?)-(\d{1,3})-(\d{1,2})-(\d{1,5})$/.exec(hash);
+  const match =
+    /^#?rally=(?:1-|2-([0-2])-([0-3]{16})-)([SW]{3})-(\d{2,3}(?:\.\d{1,16})?)-(\d{1,3})-(\d{1,2})-(\d{1,5})$/.exec(
+      hash,
+    );
   if (!match) return null;
-  const [, route, seconds, bricks, hits, score] = match;
-  const result = { route, seconds: +seconds, bricks: +bricks, hits: +hits, score: +score };
+  const [, course, design, route, seconds, bricks, hits, score] = match;
+  const result = {
+    ...(design ? { build: { course: +course, design } } : {}),
+    route,
+    seconds: +seconds,
+    bricks: +bricks,
+    hits: +hits,
+    score: +score,
+  };
   // Accept only the canonical representation, including the allowed numeric bounds.
   return challengeHash(result) === (hash.startsWith('#') ? hash : '#' + hash) ? result : null;
 }
@@ -89,22 +104,35 @@ function readBook(key: string, store?: RecordStore): Book {
   };
 }
 
+function snapshot(result: RallyResult | null) {
+  return result && { ...result, ...(result.build ? { build: { ...result.build } } : {}) };
+}
+
 export class RallyRecords {
   private readonly key: string;
   private readonly book: Book;
   private active = false;
+  readonly playtest?: Playtest;
   private choices = '---';
 
-  constructor(private readonly variant: Variant, private readonly store?: RecordStore) {
-    this.key = 'block_squad_rally_v1_' + variant;
+  constructor(
+    private readonly variant: Variant,
+    private readonly store?: RecordStore,
+    readonly course?: number,
+  ) {
+    this.key =
+      course === undefined
+        ? 'block_squad_rally_v1_' + variant
+        : 'block_squad_rally_v2_' + course + '_' + variant;
     this.book = readBook(this.key, store);
+    if (course !== undefined && variant === 'manual') this.playtest = new Playtest(store);
   }
 
   get best(): RallyResult | null {
-    return this.book.best && { ...this.book.best };
+    return snapshot(this.book.best);
   }
   get last(): RallyResult | null {
-    return this.book.last && { ...this.book.last };
+    return snapshot(this.book.last);
   }
   get playedRoutes(): string[] {
     return [...this.book.playedRoutes];
@@ -114,9 +142,7 @@ export class RallyRecords {
     const { starts, finishes, firstRoute, secondRoute, secondWithin180s } = this.book;
     // A restart may leave a partial route. Compare only gates actually reached in both runs.
     const shared = [0, 1, 2].filter((i) => firstRoute[i] !== '-' && secondRoute[i] !== '-');
-    const secondChangedRoute = shared.length
-      ? shared.some((i) => firstRoute[i] !== secondRoute[i])
-      : null;
+    const secondChangedRoute = shared.length ? shared.some((i) => firstRoute[i] !== secondRoute[i]) : null;
     return {
       starts,
       finishes,
@@ -126,7 +152,8 @@ export class RallyRecords {
     };
   }
 
-  start(): void {
+  start(challenge = false): void {
+    this.playtest?.start(challenge);
     const b = this.book;
     this.active = true;
     this.choices = '---';
@@ -148,7 +175,8 @@ export class RallyRecords {
   }
 
   finish(result: RallyResult): { newBest: boolean; changedRoute: boolean } {
-    if (!this.active || !validResult(result)) return { newBest: false, changedRoute: false };
+    if (!this.active || !validResult(result) || result.build?.course !== this.course)
+      return { newBest: false, changedRoute: false };
     this.active = false;
     const b = this.book;
     const { seconds, bricks, hits, score, route } = result;
@@ -156,14 +184,28 @@ export class RallyRecords {
     const changedRoute = b.last
       ? b.last.route !== route
       : b.starts === 2 && this.stats.secondChangedRoute === true;
-    const newBest =
-      !b.best || score > b.best.score || (score === b.best.score && seconds < b.best.seconds);
+    const newBest = !b.best || score > b.best.score || (score === b.best.score && seconds < b.best.seconds);
     b.finishes++;
-    b.last = { seconds, bricks, hits, score, route };
+    this.playtest?.settle(true, seconds);
+    b.last = {
+      seconds,
+      bricks,
+      hits,
+      score,
+      route,
+      ...(result.build ? { build: { ...result.build } } : {}),
+    };
     if (newBest) b.best = b.last;
     if (!b.playedRoutes.includes(route)) b.playedRoutes.push(route);
     this.report('finish', { result: this.last, changedRoute, newBest });
     return { newBest, changedRoute };
+  }
+
+  crash(distance: number, seconds: number) {
+    if (!this.active) return;
+    this.active = false;
+    this.playtest?.settle(false, seconds);
+    this.report('crash', { distance: Math.floor(distance) });
   }
 
   private recordRoute(route: string): void {
@@ -171,16 +213,20 @@ export class RallyRecords {
     if (this.book.starts === 2) this.book.secondRoute = route;
   }
 
-  private report(event: 'start' | 'choose' | 'finish', data: Record<string, unknown> = {}): void {
+  private report(event: 'start' | 'choose' | 'finish' | 'crash', data: Record<string, unknown> = {}): void {
     try {
       (this.store ?? localStorage).setItem(this.key, JSON.stringify(this.book));
     } catch {
       // Keep the in-memory book when quota is exhausted or storage is unavailable.
     }
-    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.dispatchEvent === 'function' &&
+      typeof CustomEvent === 'function'
+    ) {
       window.dispatchEvent(
         new CustomEvent('rally-metric', {
-          detail: { event, variant: this.variant, stats: this.stats, ...data },
+          detail: { event, course: this.course, variant: this.variant, stats: this.stats, ...data },
         }),
       );
     }

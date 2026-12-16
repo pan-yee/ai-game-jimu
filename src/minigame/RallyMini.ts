@@ -1,3 +1,4 @@
+import { Workshop, equipment } from '../rally/Workshop';
 import { challengeHash, parseChallenge, RallyRecords, RallyResult } from '../rally/RallyRecords';
 import { RallyRun, RunEvent, Side, Part } from '../rally/RallyRun';
 import { RallyHud } from './RallyHud';
@@ -39,10 +40,11 @@ interface Host {
   onTouchEnd(fn: (event?: TouchEvent) => void): void;
   onTouchCancel?(fn: () => void): void;
   onHide?(fn: () => void): void;
-  onShow?(fn: () => void): void;
+  onShow?(fn: (e?: { query?: { rally?: string } }) => void): void;
   createInnerAudioContext?(): { src: string; loop: boolean; volume: number; play(): void; pause(): void };
   createWebAudioContext?(): AudioContext;
   getMenuButtonBoundingClientRect?(): { left: number; bottom: number };
+  shareAppMessage?(opts: { title: string; imageUrl: string; query: string; fail: () => void }): void;
   getLaunchOptionsSync?(): { query?: { rally?: string } };
   showToast?(options: { title: string; icon: 'none' }): void;
   getClipboardData?(options: { success: (result: { data: string }) => void; fail: () => void }): void;
@@ -54,7 +56,18 @@ interface Platform {
   setStorage(key: string, value: string): void;
   vibrateShort(): void;
 }
-type Screen = 'lobby' | 'race' | 'paused' | 'result' | 'settings' | 'book' | 'campaign';
+type Screen =
+  | 'stats'
+  | 'garage'
+  | 'daily'
+  | 'ending'
+  | 'lobby'
+  | 'race'
+  | 'paused'
+  | 'result'
+  | 'settings'
+  | 'book'
+  | 'campaign';
 
 // The very first createCanvas() owns the screen. Keep that canvas in 2D mode for
 // native text and touch controls, and composite the original Three.js scene below it.
@@ -107,7 +120,7 @@ export function startMiniRally(pm: Platform) {
     getItem: (key: string) => pm.getStorage(key),
     setItem: (key: string, value: string) => pm.setStorage(key, value),
   };
-  const records = new RallyRecords('manual', store);
+  const workshop = new Workshop(store);
   const save = new SaveManager(store);
   // RallyScene reads quality and shake from the shared profile on every draw.
   saveManager.profile = save.profile;
@@ -147,7 +160,29 @@ export function startMiniRally(pm: Platform) {
   } catch {
     /* no launch parameters */
   }
-  const hud = new RallyHud(c, records, {
+  function currentBuild() {
+    return challenge ? (challenge.build ?? null) : workshop.build;
+  }
+  let records = new RallyRecords('manual', store, currentBuild()?.course);
+  run = new RallyRun(undefined, false, currentBuild());
+  const hud = new RallyHud(c, records, workshop, {
+    garage() {
+      hud.draft = workshop.build.design;
+      change('garage');
+    },
+    daily() {
+      workshop.refresh();
+      change('daily');
+    },
+    map(course, race) {
+      workshop.save({ ...workshop.build, course });
+      home();
+      if (race) start();
+    },
+    save(design) {
+      workshop.save({ ...workshop.build, design }, true);
+      home();
+    },
     changePart(part) {
       if (preview === part) return;
       preview = part;
@@ -157,12 +192,14 @@ export function startMiniRally(pm: Platform) {
     },
     settings: () => change('settings'),
     showBook: () => change('book'),
+    stats: () => change('stats'),
     start,
     pause,
     home,
     steer(side) {
       steering = side;
-      run.steer(run.x + side * 2.2);
+      if (run.build) run.tapLane(side);
+      else run.steer(run.x + side * 2.2);
     },
     resume: () => change('race'),
     campaign() {
@@ -178,11 +215,27 @@ export function startMiniRally(pm: Platform) {
     },
     share() {
       const data = challengeHash(run.result);
-      if (!data || !api.setClipboardData) {
-        toast('当前平台不支持复制挑战码');
-        return;
+      const copy = () => {
+        if (!data || !api.setClipboardData) {
+          toast('当前平台不支持复制挑战码');
+          return;
+        }
+        api.setClipboardData({ data, fail: () => toast('复制失败，请重试') });
+      };
+      if (data && api.shareAppMessage) {
+        try {
+          api.shareAppMessage({
+            title: '我用' + equipment(run.route, !!run.build) + '跑出' + run.score + '分，轮到你了！',
+            imageUrl: './og-cover.jpg',
+            query: data.slice(1),
+            fail: () => toast('分享未完成'),
+          });
+          return;
+        } catch {
+          /* older hosts accept only clipboard challenges */
+        }
       }
-      api.setClipboardData({ data, fail: () => toast('复制失败，请重试') });
+      copy();
     },
     loadCode() {
       if (!api.getClipboardData) {
@@ -318,19 +371,33 @@ export function startMiniRally(pm: Platform) {
       case 'spring':
       case 'wide':
         records.choose(name, run.route.length - 1);
-        say(name === 'spring' ? '弹簧就位 · 准备起跳' : '宽胎就位 · 沙地寻宝', 1.4);
+        if (run.build && run.route.length > 1) say(equipment(run.route) + '！', 1.35);
+        else say(name === 'spring' ? '弹簧就位 · 准备起跳' : '宽胎就位 · 沙地寻宝', 1.4);
         fx(() => sound.playGarageSnap());
         if (!settings.sfxVolume || !api.createWebAudioContext) pm.vibrateShort();
         break;
       case 'jump':
-        say('飞越断桥！');
+        say(
+          !run.build || run.currentTerrain === 0
+            ? '飞越断桥！'
+            : run.wings && run.currentTerrain === 1
+              ? '滑翔翼展开！'
+              : '涡轮起飞！',
+        );
         fx(() => sound.playSpringBoing());
         break;
       case 'land':
         fx(() => sound.playGarageSnap());
         break;
       case 'sand':
-        say('沿金砖路线开，连续收集加分', 1.7);
+        say(
+          run.magnet
+            ? '磁铁启动 · 自动吸附'
+            : run.float
+              ? '浮筒入水 · 乘浪寻宝'
+              : '沿金砖路线开，连续收集加分',
+          1.6,
+        );
         break;
       case 'brick':
       case 'bank':
@@ -341,16 +408,31 @@ export function startMiniRally(pm: Platform) {
         say('加速带 +80');
         fx(() => sound.playTeleportWarp());
         break;
+      case 'smash':
+        say('城堡击破 +' + run.smashed * 150, 2);
+        fx(() => sound.playBrickExplosion('boss'));
+        pm.vibrateShort();
+        break;
       case 'hit':
-        say('撞上路障，避开红白条纹！', 1.45);
+        say(
+          run.build
+            ? run.crashed
+              ? '车身散架了'
+              : run.hits === 2
+                ? '只剩一个轮子！'
+                : '掉了一个轮子！'
+            : '撞上路障，避开红白条纹！',
+          1.1,
+        );
         pm.vibrateShort();
         fx(() => sound.playBrickExplosion('small'));
         break;
     }
   }
   function start() {
-    run = new RallyRun(event);
-    records.start();
+    workshop.refresh();
+    run = new RallyRun(event, false, currentBuild());
+    records.start(!!challenge);
     pickup = noticeUntil = 0;
     fallback?.reset();
     scene3d?.scene.reset();
@@ -361,7 +443,10 @@ export function startMiniRally(pm: Platform) {
     campaign?.dispose();
     campaign = undefined;
     fallback?.reset();
-    run = new RallyRun();
+    workshop.refresh();
+    if (records.course !== currentBuild()?.course)
+      hud.records = records = new RallyRecords('manual', store, currentBuild()?.course);
+    run = new RallyRun(undefined, false, currentBuild());
     scene3d?.scene.reset();
     scene3d?.scene.preview(preview);
     change('lobby');
@@ -423,7 +508,13 @@ export function startMiniRally(pm: Platform) {
   }
 
   function render(dt: number) {
-    const lobby = state === 'lobby' || state === 'book' || state === 'settings';
+    const lobby =
+      state === 'lobby' ||
+      state === 'book' ||
+      state === 'stats' ||
+      state === 'daily' ||
+      state === 'garage' ||
+      state === 'settings';
     hud.buttons.length = 0;
     if (scene3d) {
       try {
@@ -454,6 +545,13 @@ export function startMiniRally(pm: Platform) {
       case 'lobby':
         hud.home(preview, clock, challenge, !!scene3d);
         break;
+      case 'daily':
+        hud.daily(age);
+        break;
+      case 'garage':
+        hud.garage(age);
+        break;
+      case 'ending':
       case 'race':
         hud.race(run, clock < noticeUntil ? notice : '', clock - noticeAt, pickup / 0.22);
         break;
@@ -465,6 +563,9 @@ export function startMiniRally(pm: Platform) {
         break;
       case 'settings':
         options();
+        break;
+      case 'stats':
+        hud.stats(age);
         break;
       case 'book':
         hud.book(age, challenge);
@@ -490,10 +591,18 @@ export function startMiniRally(pm: Platform) {
     age += dt;
     clock += dt;
     if (state === 'race') {
-      if (steering) run.steer(run.x + steering * 2.2);
+      if (steering && !run.build) run.steer(run.x + steering * 2.2);
       pickup = Math.max(0, pickup - dt);
       run.advance(dt);
-      if (run.over) {
+      if (run.over) change('ending');
+    } else if (state === 'ending') {
+      if (run.smashed) run.smashAge += dt;
+      if (age >= (run.build ? (run.finished ? 0.62 : 0.78) : 0)) {
+        if (!run.finished) records.crash(run.d, run.time);
+        hud.earned =
+          !!run.build &&
+          run.finished &&
+          workshop.complete(run.build.course, run.bricks, run.boosts, run.hits);
         previous = records.last;
         newBest = run.finished && !run.crashed && records.finish(run.result).newBest;
         if (run.finished) {
@@ -504,8 +613,15 @@ export function startMiniRally(pm: Platform) {
         change('result');
       }
     }
+    if (state === 'result' && run.smashed) run.smashAge += dt;
     render(dt);
-    if (state === 'race' || state === 'lobby' || state === 'campaign' || age < (state === 'result' ? 1.8 : 0.2))
+    if (
+      state === 'ending' ||
+      state === 'race' ||
+      state === 'lobby' ||
+      state === 'campaign' ||
+      age < (state === 'result' ? 1.8 : 0.2)
+    )
       schedule();
   }
 
@@ -562,7 +678,7 @@ export function startMiniRally(pm: Platform) {
     if (drag && !drag.moved && state === 'race') {
       const side = drag.x < w / 2 ? -1 : 1;
       if (run.waitingGate >= 0) run.choose(side);
-      else run.steer(side * 3.5);
+      else run.tapLane(run.build && Math.abs(drag.x / w - 0.5) < 1 / 6 ? 0 : side);
     }
     release();
   });
@@ -578,7 +694,14 @@ export function startMiniRally(pm: Platform) {
     pause();
     music();
   });
-  api.onShow?.(() => {
+  api.onShow?.((e) => {
+    if (state === 'lobby' && e?.query?.rally) {
+      const incoming = parseChallenge('rally=' + e.query.rally);
+      if (incoming) {
+        challenge = incoming;
+        home();
+      }
+    }
     visible = true;
     last = undefined;
     music();

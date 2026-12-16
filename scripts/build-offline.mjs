@@ -33,5 +33,5 @@ const shell = fs
   .replace('</head>', () => '<style>' + css + '</style></head>')
   .replace(/<script type="module"[^>]+><\/script>/, () => '<script>' + js + '</script>');
 fs.mkdirSync(dest, { recursive: true });
-fs.writeFileSync(path.join(dest, '积木小队-极速拼装.html'), shell);
+fs.writeFileSync(path.join(dest, '积木小队-疯狂造车.html'), shell);
 console.log('Portable preview:', dest);

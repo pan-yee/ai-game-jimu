@@ -1,3 +1,14 @@
+import {
+  Workshop,
+  courses,
+  carName,
+  equipment,
+  moduleAt,
+  paints,
+  patterns,
+  stack,
+  STOCK,
+} from '../rally/Workshop';
 import { GATES, LENGTH, Part, RallyRun, Side, lanePart } from '../rally/RallyRun';
 import { RallyRecords, RallyResult } from '../rally/RallyRecords';
 import { routes, routeText, nextRoute } from '../rally/RallyBook';
@@ -17,6 +28,11 @@ export type View = {
 export type Actions = {
   changePart: (part: Part) => void;
   showBook: () => void;
+  stats: () => void;
+  garage: () => void;
+  daily: () => void;
+  map: (i: number, race: boolean) => void;
+  save: (design: string) => void;
   settings: () => void;
   campaign: () => void;
   start: () => void;
@@ -31,9 +47,12 @@ export type Actions = {
 
 export class RallyHud extends RallyPaint {
   view!: View;
+  draft = STOCK;
+  earned = false;
   constructor(
     c: CanvasRenderingContext2D,
-    private records: RallyRecords,
+    public records: RallyRecords,
+    public workshop: Workshop,
     private action: Actions,
   ) {
     super(c);
@@ -68,7 +87,12 @@ export class RallyHud extends RallyPaint {
     this.badge(bookX, y, bookW, 36 * u);
     this.icon('trophy', bookX - (short ? 0 : room < 285 ? 29 * u : 38 * u), y, 20 * u, sun);
     if (!short)
-      this.text('路线 ' + this.records.playedRoutes.length + ' / 8', bookX + 11 * u, y, room < 285 ? 12 : 14);
+      this.text(
+        '路线 ' + this.records.playedRoutes.length + ' / 8',
+        bookX + 11 * u,
+        y,
+        room < 285 ? 12 : 14,
+      );
     this.hit(bookX, y, bookW, 40 * u, this.action.showBook);
     this.badge(settingsX, y, 36 * u, 36 * u);
     this.icon('settings', settingsX, y, 20 * u);
@@ -84,12 +108,18 @@ export class RallyHud extends RallyPaint {
     const mapY = -(titleSize * 0.65 + 14 * scale) * u;
     this.rect(0, mapY, 160 * scale * u, 23 * scale * u, ink, 5);
     this.icon('flag', -64 * scale * u, mapY, 15 * u * scale, sun);
-    this.text('海岛环线  /  366 m', 9 * u * scale, mapY, 13 * scale);
+    const build = challenge ? challenge.build : this.workshop.build;
+    this.text(
+      build ? courses[build.course].name + '  /  366 m' : '海岛环线  /  366 m',
+      9 * u * scale,
+      mapY,
+      13 * scale,
+    );
     // Deep extruded title, with one shared navy outline across the two words.
     for (const shadow of [true, false]) {
       for (const side of [-1, 1]) {
         this.text(
-          side < 0 ? '极速' : '拼装',
+          build ? (side < 0 ? '疯狂' : '造车') : side < 0 ? '极速' : '拼装',
           side * titleSize * u * 0.988,
           shadow ? titleSize * u * 0.11 : 0,
           titleSize,
@@ -103,7 +133,7 @@ export class RallyHud extends RallyPaint {
     this.rect(0, captionY + 3 * u, labelWidth, 25 * u, ink, 5);
     this.rect(0, captionY, labelWidth, 25 * u, '#fff', 5);
     this.text(
-      challenge ? '好友挑战 · ' + challenge.score + ' 分' : '捡到零件，赛车当场变形！',
+      challenge ? '好友挑战 · ' + challenge.score + ' 分' : '一路拼装，撞碎终点城堡！',
       0,
       captionY,
       14 * scale,
@@ -129,24 +159,41 @@ export class RallyHud extends RallyPaint {
       tall ? 23 : 19,
       'arrow',
     );
+    const dx = btnW * 0.256;
+    this.button(
+      challenge ? '退出挑战' : '造车台',
+      x - dx,
+      by,
+      btnW * 0.478,
+      37 * u,
+      challenge ? this.action.clearCode : this.action.garage,
+      'dark',
+      14,
+    );
     if (has3d)
       this.button(
-        '经典战役 · 车库',
-        x,
+        '经典战役',
+        x + dx,
         by,
-        btnW,
+        btnW * 0.478,
         (tall ? 46 : 37) * u,
         this.action.campaign,
         'dark',
         tall ? 17 : 14,
         'brick',
       );
-    else this.text('2D 模式 · 经典战役需 WebGL 2', x, by, 12, '#fff', 3, btnW);
+    else this.text('2D · 战役需 WebGL 2', x + dx, by, 11, '#fff', 3, btnW * 0.48);
     const px = wide ? w * 0.685 : mid,
       py = wide ? by : Math.min(h * 0.735, startY - height / 2 - 30 * u);
-    this.badge(px, py, 158 * u, 39 * u);
+    const cx = challenge ? px : px - 49 * u;
+    this.badge(cx, py, 158 * u, 39 * u);
+    if (!challenge) {
+      this.badge(px + 83 * u, py, 94 * u, 39 * u, sun);
+      this.text(this.workshop.done ? '选图 · 已摘星' : '选图 · 每日', px + 83 * u, py, 13, ink);
+      this.hit(px + 83 * u, py, 94 * u, 39 * u, this.action.daily);
+    }
     for (const part of ['spring', 'wide'] as const) {
-      const bx = px + (part === 'spring' ? -37 : 37) * u,
+      const bx = cx + (part === 'spring' ? -37 : 37) * u,
         selected = part === preview;
       if (selected) this.rect(bx, py, 73 * u, 29 * u, part === 'spring' ? sun : aqua, 9);
       this.icon(part, bx - 17 * u, py, 16 * u, selected ? ink : '#fff');
@@ -210,7 +257,10 @@ export class RallyHud extends RallyPaint {
     this.icon('flag', px + pw / 2 + 14 * u, py + u, 19 * u, ink);
     this.icon('flag', px + pw / 2 + 14 * u, py - u, 17 * u, sun);
     const warn = (r.offset > 44 && r.offset < 58) || (r.offset > 70 && r.offset < 80);
-    const msg = notice || (warn ? '躲开红白路障' : r.d > LENGTH - 25 ? '冲向终点！' : '');
+    const msg =
+      r.targetLane !== null
+        ? r.guidance
+        : notice || (r.build ? r.guidance : warn ? '躲开红白路障' : r.d > LENGTH - 25 ? '冲向终点！' : '');
     const ny = py + 36 * u;
     if (msg) {
       const k = notice ? 1 - 0.25 * Math.pow(1 - Math.min(1, noticeAge / 0.24), 3) : 1;
@@ -228,17 +278,27 @@ export class RallyHud extends RallyPaint {
       const spread = compact ? width * 0.253 : Math.min(width * 0.5 - 84 * u, 236 * u);
       const promptY = bottom - (compact ? 83 : 18) * u;
       this.rect(mid, promptY, 168 * u, 25 * u, ink);
-      this.text(captions[gate] + ' · 选择零件  ' + (gate + 1) + ' / 3', mid, promptY, 11.8);
+      this.text(
+        (r.build ? ['底盘', '海空套件', '冲刺套件'][gate] : captions[gate]) +
+          ' · 选择零件  ' +
+          (gate + 1) +
+          ' / 3',
+        mid,
+        promptY,
+        11.8,
+      );
       for (const side of [-1, 1] as const) {
         const x = mid + side * spread,
           y = bottom - 30 * u,
           part = lanePart(gate, side);
+        const mod = moduleAt(gate, part === 'spring' ? 'S' : 'W', !!r.build);
         const active = r.pending === side;
         const w = Math.min(166 * u, width * 0.469);
         this.face(x, y, w, 54 * u, part === 'spring' ? 'gold' : 'blue', active);
-        this.icon(part, x - 40 * u, y - u, 28 * u, ink);
-        this.text(partName(part), x + 11 * u, y - 9 * u, 17, ink);
-        this.text(part === 'spring' ? '断桥 · 快速飞跃' : '沙地 · 更多金砖', x + 12 * u, y + 9 * u, 10.5, ink);
+        if (gate && r.build) this.text(mod.tag, x - 43 * u, y, 18, ink);
+        else this.icon(part, x - 40 * u, y - u, 28 * u, ink);
+        this.text(mod.name, x + 11 * u, y - 9 * u, 17, ink);
+        this.text(mod.hint, x + 12 * u, y + 9 * u, 10.5, ink);
         if (active) this.icon('check', x + w / 2 - 14 * u, y - 12 * u, 14 * u, ink);
         this.hit(x, y, w, 58 * u, () => r.choose(side));
       }
@@ -251,16 +311,26 @@ export class RallyHud extends RallyPaint {
         this.hit(x, by, 62 * u, 54 * u, () => this.action.steer(side));
       }
       this.badge(mid, by, 144 * u, 43 * u, '#fffef4', ink, 12);
-      if (r.part) this.icon(r.part, mid - 51 * u, by - 8 * u, 16 * u, ink);
+      if (r.part && !r.build) this.icon(r.part, mid - 51 * u, by - 8 * u, 16 * u, ink);
       this.text(
-        r.part ? partName(r.part) + ' · ' + captions[r.route.length - 1] : '向左右拖动',
-        mid + (r.part ? 9 * u : 0),
+        r.build && r.part
+          ? [...r.route].map((v, i) => moduleAt(i, v).name).join('·')
+          : r.part
+            ? partName(r.part) + ' · ' + captions[r.route.length - 1]
+            : '向左右拖动',
+        mid + (r.part && !r.build ? 9 * u : 0),
         by - 8 * u,
         12,
         ink,
       );
       this.text(
-        !r.part ? '按住方向键也可转向' : r.lane ? '沿路线收集金砖' : '避路障 · 过绿带加速',
+        !r.part
+          ? '按住方向键也可转向'
+          : r.build
+            ? '点左 / 中 / 右 · 绿门 ' + r.boosts + '/6'
+            : r.lane
+              ? '沿路线收集金砖'
+              : '避路障 · 过绿带加速',
         mid,
         by + 9 * u,
         10,
@@ -335,7 +405,17 @@ export class RallyHud extends RallyPaint {
       this.text(value, x, my - 42 * u, 17, ink);
       this.text(label, x, my - 24 * u, 11, '#51617c');
     });
-    this.text(routeText(run.route) || '尚未装配', mx, my + 6 * u, 15, ink);
+    this.text(
+      run.build
+        ? (win ? carName(run.route) + ' · ' : '') + equipment(run.route)
+        : routeText(run.route) || '尚未装配',
+      mx,
+      my + 6 * u,
+      15,
+      ink,
+      0,
+      sw - 18 * u,
+    );
     const diff = previous ? run.score - previous.score : 0,
       next = nextRoute(this.records.playedRoutes, run.route);
     const info =
@@ -344,29 +424,148 @@ export class RallyHud extends RallyPaint {
       '/8' +
       (win && previous ? '   比上局 ' + (diff >= 0 ? '+' : '') + diff + ' 分' : '');
     this.text(info, mx, my + 26 * u, 12, '#466181');
-    const tip = !win
-      ? '绕过红白路障，经过绿色箭头可加速。'
-      : next
-        ? '下次试试 ' + routeText(next)
-        : '八条路线全部跑通！';
+    const tip = run.build
+      ? !win
+        ? '点左、中、右穿过绿门，避开红白条纹。'
+        : (this.earned ? '★ 每日挑战完成！ ' : run.wheels === 1 ? '独轮冲线！ ' : '') +
+          '城堡 +' +
+          run.smashed * 150 +
+          ' · 绿门 ' +
+          run.boosts +
+          '/6'
+      : !win
+        ? '绕过红白路障，经过绿色箭头可加速。'
+        : next
+          ? '下次试试 ' + routeText(next)
+          : '八条路线全部跑通！';
     this.text(tip, mx, my + 45 * u, 12, '#466181');
     this.button('再来一局', mx, my + 80 * u, sw - 66 * u, 39 * u, this.action.start, 'gold', 18, 'arrow');
-    const x = mx - (win ? 70 * u : 0);
+    const advance = win && !!run.build && !challenge;
+    if (advance) {
+      this.text('下一赛道', mx, my + 120 * u, 14, ink);
+      this.hit(mx, my + 120 * u, 92 * u, 32 * u, () => this.action.map((run.build!.course + 1) % 3, true));
+    }
+    const spread = advance ? 100 : 70;
+    const x = mx - (win ? spread * u : 0);
     this.text('返回首页', x, my + 120 * u, 14, ink);
-    this.hit(x, my + 120 * u, 128 * u, 32 * u, this.action.home);
+    this.hit(x, my + 120 * u, 95 * u, 32 * u, this.action.home);
     if (win) {
-      this.text('挑战好友', mx + 70 * u, my + 120 * u, 14, ink);
-      this.hit(mx + 70 * u, my + 120 * u, 128 * u, 32 * u, this.action.share);
+      this.text('挑战好友', mx + spread * u, my + 120 * u, 14, ink);
+      this.hit(mx + spread * u, my + 120 * u, 95 * u, 32 * u, this.action.share);
     }
   }
 
+  daily(age: number) {
+    const { mx, my, u, sw } = this.sheet(age, 289);
+    const task = this.workshop.daily;
+    this.text('每日挑战 · ' + this.workshop.medals + ' 星', mx, my - 114 * u, 21, ink);
+    this.text(
+      courses[task.course].name + ' · ' + (this.workshop.done ? '今日已完成' : task.title),
+      mx,
+      my - 84 * u,
+      14,
+      ink,
+    );
+    this.button('挑战今日赛道', mx, my - 48 * u, sw * 0.78, 39 * u, () =>
+      this.action.map(task.course, true),
+    );
+    courses.forEach((course, i) => {
+      const y = my + (2 + i * 36) * u;
+      this.rect(mx, y, sw * 0.89, 31 * u, this.workshop.build.course === i ? aqua : '#fff');
+      this.text(course.name + '   ' + course.detail, mx, y, 13, ink, 0, sw * 0.87);
+      this.hit(mx, y, sw * 0.89, 33 * u, () => this.action.map(i, false));
+    });
+    this.text('返回首页', mx, my + 113 * u, 15, ink);
+    this.hit(mx, my + 113 * u, 140 * u, 36 * u, this.action.home);
+  }
+  garage(age: number) {
+    const { mx, my, u, sw } = this.sheet(age, 292);
+    const action = (label: string, x: number, y: number, w: number, callback: () => void, bg = '#fff') => {
+      this.rect(mx + x * u, my + y * u, w * u, 27 * u, bg, 6);
+      this.text(label, mx + x * u, my + y * u, 13, ink);
+      this.hit(mx + x * u, my + y * u, w * u, 29 * u, callback);
+    };
+    this.text('造车台 · 点格子堆叠车顶', mx, my - 121 * u, 17, ink);
+    paints.forEach((p, i) =>
+      action(
+        +this.draft[0] === i ? '✓' : '',
+        (i - 1.5) * 68,
+        -87,
+        63,
+        () => {
+          this.draft = i + this.draft.slice(1);
+        },
+        p,
+      ),
+    );
+    for (let j = 0; j < 15; j++) {
+      const v = +this.draft[j + 1];
+      action(
+        v ? String(v) : '＋',
+        ((j % 5) - 2) * 54,
+        -54 + Math.floor(j / 5) * 31,
+        50,
+        () => {
+          this.draft = stack(this.draft, j + 1);
+        },
+        ['#c7d8f2', paints[+this.draft[0]], '#fff', sun][v],
+      );
+    }
+    patterns.forEach((p, i) =>
+      action(['清空', '皇冠', '双角', '飞鸟'][i], (i - 1.5) * 68, 40, 63, () => {
+        this.draft = this.draft[0] + p.slice(1);
+      }),
+    );
+    const saved = this.workshop.collection;
+    if (saved.length)
+      saved.forEach((p, i) =>
+        action('收藏' + (i + 1), (i - (saved.length - 1) / 2) * 48, 72, 46, () => {
+          this.draft = p;
+        }),
+      );
+    else this.text('每格最多三层，再点清空', mx, my + 72 * u, 12, ink);
+    this.button('取消', mx - sw * 0.22, my + 110 * u, sw * 0.38, 35 * u, this.action.home, 'dark', 14);
+    this.button(
+      '保存并装车',
+      mx + sw * 0.22,
+      my + 110 * u,
+      sw * 0.46,
+      35 * u,
+      () => this.action.save(this.draft),
+      'gold',
+      14,
+    );
+  }
+  stats(age: number) {
+    const { mx, my, sw, u } = this.sheet(age, 284);
+    this.text('本机试玩记录', mx, my - 111 * u, 21, ink);
+    this.text('三张赛道合计 · 仅本机手动模式', mx, my - 82 * u, 12, ink);
+    this.records.playtest?.lines.forEach((line, i) =>
+      this.text(line, mx, my + (-51 + i * 29) * u, 14, ink, 0, sw - 22 * u),
+    );
+    this.text('再开含中途重开 · 计时仅含已结算局', mx, my + 65 * u, 12, ink);
+    this.button('返回图鉴', mx, my + 104 * u, sw * 0.7, 38 * u, this.action.showBook);
+  }
   book(age: number, goal: RallyResult | null) {
     const { mx, my, sw, u } = this.sheet(age, 290, 445);
     const visited = this.records.playedRoutes,
       best = this.records.best;
-    this.text('路线册  ' + visited.length + '/8', mx, my - 117 * u, 23, ink);
     this.text(
-      best ? '最佳 ' + best.score + ' 分 · ' + routeText(best.route) : '三次装配，开出八条路线',
+      '路线册  ' + visited.length + '/8',
+      mx - (this.records.playtest ? 44 : 0) * u,
+      my - 117 * u,
+      21,
+      ink,
+    );
+    if (this.records.playtest) {
+      this.rect(mx + 86 * u, my - 117 * u, 88 * u, 28 * u, aqua);
+      this.text('本机记录', mx + 86 * u, my - 117 * u, 14, ink);
+      this.hit(mx + 86 * u, my - 117 * u, 93 * u, 32 * u, this.action.stats);
+    }
+    this.text(
+      best
+        ? '最佳 ' + best.score + ' 分 · ' + equipment(best.route, !!best.build)
+        : '三次装配，开出八条路线',
       mx,
       my - 90 * u,
       13,
@@ -381,18 +580,28 @@ export class RallyHud extends RallyPaint {
       for (let j = 0; j < 3; j++) {
         const x0 = x - width / 2 + (15 + j * 23) * u;
         this.rect(x0, y, 20 * u, 20 * u, route[j] === 'S' ? sun : aqua, 6);
-        this.text(route[j] === 'S' ? '弹' : '轮', x0, y, 12, ink);
+        this.text(moduleAt(j, route[j], this.records.course !== undefined).tag, x0, y, 12, ink);
       }
       this.text(
-        best?.route === route ? '最佳' : done ? '完成' : '待探索',
+        this.records.course !== undefined && done
+          ? carName(route)
+          : best?.route === route
+            ? '最佳'
+            : done
+              ? '完成'
+              : '待探索',
         x + 32 * u,
         y,
         12,
         done ? ink : '#617391',
+        0,
+        width - 78 * u,
       );
     });
     this.text(
-      goal ? '好友目标 ' + goal.score + ' 分 · ' + routeText(goal.route) : '可载入网页或小游戏好友挑战码',
+      goal
+        ? '好友目标 ' + goal.score + ' 分 · ' + equipment(goal.route, !!goal.build)
+        : '可载入网页或小游戏好友挑战码',
       mx,
       my + 61 * u,
       13,
@@ -408,6 +617,15 @@ export class RallyHud extends RallyPaint {
       'dark',
       15,
     );
-    this.button('返回首页', mx + sw * 0.225, my + 104 * u, sw * 0.411, 39 * u, this.action.home, 'gold', 15);
+    this.button(
+      '返回首页',
+      mx + sw * 0.225,
+      my + 104 * u,
+      sw * 0.411,
+      39 * u,
+      this.action.home,
+      'gold',
+      15,
+    );
   }
 }

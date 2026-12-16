@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { Part } from './RallyRun';
+import { paints, STOCK } from '../rally/Workshop';
+import type { Part, RallyRun } from './RallyRun';
 
 type XYZ = [number, number, number];
 const RED = 0xff1e36,
@@ -54,7 +55,7 @@ class Pieces {
   }
 }
 
-function buildShell() {
+function buildShell(RED = 0xff1e36) {
   const p = new Pieces();
   p.box(INK, [0, 0.39, 0], [1.29, 0.23, 3.02], 0.055);
   p.box(CHERRY, [0, 0.65, 0], [1.34, 0.41, 3.02], 0.055);
@@ -165,11 +166,7 @@ function buildSprings() {
       const a = (TAU * i) / 16;
       return new THREE.Vector3(0.214 * Math.cos(a), (1.19 * i) / 64, 0.214 * Math.sin(a));
     });
-    p.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(path), 56, 0.066, 7), LEMON, [
-      x,
-      0.092,
-      AXLE,
-    ]);
+    p.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(path), 56, 0.066, 7), LEMON, [x, 0.092, AXLE]);
     p.disc(CHROME, [x, 0.724, AXLE], 0.084, 1.329);
     p.box(INK, [s * 0.912, 0.146, AXLE], [0.49, 0.143, 0.304]);
     p.box(CHERRY, [s * 0.89, 0.99, AXLE], [0.669, 0.135, 0.193]);
@@ -178,6 +175,51 @@ function buildSprings() {
       p.disc(GOLD, [x, y + 0.036, AXLE], 0.314, 0.074);
     }
     p.disc(LEMON, [x, 1.447, AXLE], 0.151, 0.12);
+  }
+  return p.bake();
+}
+
+function attachment(kind: 'wing' | 'float' | 'turbo' | 'magnet') {
+  const p = new Pieces();
+  for (const s of [-1, 1]) {
+    if (kind === 'wing') {
+      p.box(INK, [s * 1.61, 0, 0], [2.94, 0.14, 1.02], 0.05, [0, -s * 0.24, s * 0.08]);
+      p.box(LEMON, [s * 1.61, 0.085, 0], [2.88, 0.13, 0.94], 0.05, [0, -s * 0.24, s * 0.08]);
+      p.box(RED, [s * 2.86, 0.33, 0.31], [0.16, 0.53, 0.91], 0.05, [0.27, 0, -s * 0.12]);
+      p.box(IVORY, [s * 2.34, 0.22, 0.19], [0.32, 0.06, 0.94], 0.01, [0, -s * 0.24, s * 0.08]);
+      for (let i = 1; i <= 6; i++)
+        p.disc(GOLD, [s * (0.38 + i * 0.32), 0.095 + 0.027 * i, (i - 4) * 0.08], 0.1, 0.12);
+    } else if (kind === 'float') {
+      p.box(INK, [s * 1.32, 0.32, 0], [1.38, 0.22, 0.51], 0.045);
+      p.box(0x0774c8, [s * 1.78, 0.39, 0], [0.59, 0.64, 3.75], 0.24);
+      p.box(ICE, [s * 1.78, 0.63, 0], [0.57, 0.27, 3.63], 0.11);
+      for (const d of [-1, 1]) p.box(IVORY, [s * 1.78, 0.5, d * 1.09], [0.61, 0.64, 0.24], 0.065);
+      for (let j = -3; j <= 3; j++) p.disc(BLUE, [s * 1.78, 0.8, j * 0.29], 0.105, 0.084);
+    } else if (kind === 'turbo') {
+      p.disc(SLATE, [s * 0.52, 0.6, 1.55], 0.35, 0.83, 'z');
+      p.disc(GOLD, [s * 0.52, 0.6, 1.95], 0.38, 0.26, 'z');
+      p.disc(INK, [s * 0.52, 0.6, 2.09], 0.3, 0.04, 'z');
+      p.disc(0xff6510, [s * 0.52, 0.6, 2.12], 0.24, 0.04, 'z');
+      p.disc(LEMON, [s * 0.52, 0.6, 2.15], 0.17, 0.04, 'z');
+    } else {
+      p.box(0xa12afb, [s * 0.49, 1.5, 1.43], [0.36, 0.87, 0.33], 0.055);
+      p.box(IVORY, [s * 0.49, 2, 1.43], [0.37, 0.27, 0.34], 0.04);
+      p.disc(ICE, [s * 0.49, 2.16, 1.43], 0.12, 0.08);
+    }
+  }
+  if (kind === 'magnet') p.box(0x7018d1, [0, 1.19, 1.43], [1.33, 0.34, 0.33], 0.06);
+  return p.bake();
+}
+function roof(design: string) {
+  const p = new Pieces();
+  for (let i = 0; i < 15; i++) {
+    const x = ((i % 5) - 2) * 0.293,
+      z = (Math.floor(i / 5) - 1) * 0.355 - 0.13;
+    for (let k = 0; k < Number(design[i + 1]); k++) {
+      const paint = [Number('0x' + paints[+design[0]].slice(1)), IVORY, GOLD][k];
+      p.box(paint, [x, 1.77 + k * 0.212, z], [0.29, 0.211, 0.35], 0.024);
+      p.disc(paint, [x, 1.89 + k * 0.212, z], 0.09, 0.08);
+    }
   }
   return p.bake();
 }
@@ -201,6 +243,43 @@ export class RallyCar {
   private readonly wheels = Array.from({ length: 4 }, () => new THREE.Mesh(this.standard, this.rubber));
   private readonly suspension: THREE.Mesh;
   private part: Part | null = null;
+  private wing = new THREE.Mesh(attachment('wing'), this.plastic);
+  private floats = new THREE.Mesh(attachment('float'), this.plastic);
+  private turbo = new THREE.Mesh(attachment('turbo'), this.plastic);
+  private magnet = new THREE.Mesh(attachment('magnet'), this.plastic);
+  private custom = new THREE.Mesh(new THREE.BufferGeometry(), this.plastic);
+  private design = STOCK;
+  private wheelCount = 4;
+  private snapTime = 1;
+  private route = '';
+
+  configure(value: string) {
+    if (this.design === value) return;
+    if (this.design[0] !== value[0]) {
+      this.shell.geometry.dispose();
+      this.shell.geometry = buildShell(parseInt(paints[+value[0]].slice(1), 16));
+    }
+    this.custom.geometry.dispose();
+    this.custom.geometry = /[123]/.test(value.slice(1)) ? roof(value) : new THREE.BufferGeometry();
+    this.design = value;
+  }
+  sync(run: RallyRun, lobby: boolean) {
+    const modern = !!run.build && !lobby;
+    const route = modern ? run.route : '';
+    if (route !== this.route) {
+      this.snapTime = 0;
+      this.route = route;
+    }
+    this.wheelCount = modern ? run.wheels : 4;
+    this.wing.visible = modern && run.wings;
+    this.floats.visible = modern && run.float;
+    this.turbo.visible = modern && run.turbine;
+    this.magnet.visible = modern && run.magnet;
+    if (!lobby) {
+      const part = modern ? (route[0] === 'S' ? 'spring' : route[0] === 'W' ? 'wide' : null) : run.part;
+      if (part !== this.part) this.setPart(part);
+    }
+  }
   private elapsed = 1;
   private lift = 0;
   private fromLift = 0;
@@ -221,7 +300,9 @@ export class RallyCar {
     }
     this.suspension = new THREE.Mesh(p.bake(), this.plastic);
     this.wheels.forEach((w) => (w.rotation.order = 'YXZ'));
-    this.root.add(this.shell, this.suspension, this.springs, ...this.wheels);
+    this.shell.add(this.custom, this.turbo, this.magnet);
+    this.root.add(this.shell, this.wing, this.floats, this.suspension, this.springs, ...this.wheels);
+    this.wing.visible = this.floats.visible = this.turbo.visible = this.magnet.visible = false;
     this.update(0, 0, 0, 0, 0);
   }
 
@@ -241,7 +322,18 @@ export class RallyCar {
     this.elapsed += dt;
     const spring = this.part === 'spring',
       wide = this.part === 'wide';
-    const missing = this.part === null;
+    const missing = this.wheelCount < 4;
+    this.snapTime += dt;
+    const pop = 1 - Math.exp(-this.snapTime * 9) * Math.cos(this.snapTime * 21);
+    const attach = this.route.length === 2 ? Math.max(0.01, pop) : 1;
+    this.wing.scale.set((air > 0 ? 1 : 0.76) * attach, attach, attach);
+    this.wing.position.y = 1.44 + this.lift;
+    this.floats.scale.setScalar(attach);
+    this.floats.position.y = 0.1 + 0.062 * Math.sin(time * 7);
+    this.magnet.scale.setScalar(Math.max(0.01, pop));
+    this.turbo.scale.setScalar(Math.max(0.01, pop));
+    this.custom.visible = this.custom.geometry.hasAttribute('position');
+    this.root.visible = this.wheelCount > 0;
     const t = Math.min(1, this.elapsed / 0.39);
     const snap = t === 1 ? 1 : 1 - Math.exp(-6 * t) * Math.cos(9 * t);
     this.lift = THREE.MathUtils.lerp(this.fromLift, spring ? 0.68 : wide ? 0.56 : 0, snap);
@@ -251,7 +343,7 @@ export class RallyCar {
     this.impact *= Math.exp(-dt * 10);
     const wobble = missing ? 0.06 + 0.026 * Math.sin(time * 12) : 0;
     const compress = this.impact - 0.012 * Math.sin(time * 9);
-    this.shell.position.y = this.lift - compress;
+    this.shell.position.y = this.lift - compress + (this.wheelCount === 1 ? 0.35 : 0);
     this.shell.rotation.z = 0.072 * steer - wobble;
     this.shell.rotation.x = 0.61 * wobble;
 
@@ -259,11 +351,7 @@ export class RallyCar {
     const center = RADIUS * tireScale;
     const width = 0.907 + 0.216 * this.extension;
     this.suspension.position.y = center - 0.04;
-    this.suspension.scale.set(
-      width / 0.907,
-      Math.max(0.21, 0.36 + this.lift - compress - center * 0.4),
-      1,
-    );
+    this.suspension.scale.set(width / 0.907, Math.max(0.21, 0.36 + this.lift - compress - center * 0.4), 1);
     this.springs.visible = spring;
     this.springs.position.y = center + 0.437;
     this.springs.scale.y = Math.max(0.01, snap - compress * 0.91);
@@ -271,10 +359,11 @@ export class RallyCar {
       const wheel = this.wheels[i];
       const side = i % 2 ? 1 : -1,
         front = i < 2;
-      const temporary = missing && i === 3;
-      const scale = temporary ? 0.56 : tireScale;
+      wheel.visible = i < this.wheelCount;
+      const scale = this.wheelCount === 1 ? 1.66 : tireScale;
       const radius = RADIUS * scale;
-      wheel.position.set(side * width, radius, front ? -AXLE : AXLE);
+      if (this.wheelCount === 1) wheel.position.set(0, radius, 1.15);
+      else wheel.position.set(side * width, radius, front ? -AXLE : AXLE);
       wheel.scale.set(side * scale * (1 + 0.16 * this.extension), scale, scale);
       wheel.rotation.y = front ? -0.32 * steer : 0;
       wheel.rotation.x = (wheel.rotation.x - (speed * dt) / radius) % TAU;
@@ -290,6 +379,11 @@ export class RallyCar {
       this.shell.geometry,
       this.springs.geometry,
       this.suspension.geometry,
+      this.custom.geometry,
+      this.wing.geometry,
+      this.turbo.geometry,
+      this.magnet.geometry,
+      this.floats.geometry,
     ])
       g.dispose();
     this.plastic.dispose();

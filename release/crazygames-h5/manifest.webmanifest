@@ -1,7 +1,7 @@
 {
   "name": "积木小队 · Block Squad",
   "short_name": "积木小队",
-  "description": "极速拼装海岛竞速、经典战役、积木车库与地图工坊。",
+  "description": "疯狂造车三赛道竞速、经典战役、积木车库与地图工坊。",
   "start_url": "./index.html",
   "display": "standalone",
   "orientation": "any",

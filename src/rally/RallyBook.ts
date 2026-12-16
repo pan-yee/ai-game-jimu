@@ -1,6 +1,7 @@
+import { combinations, moduleAt, equipment, carName, courses } from './Workshop';
 import { parseChallenge, RallyRecords, RallyResult } from './RallyRecords';
 
-export const routes = ['SSS', 'SSW', 'SWS', 'SWW', 'WSS', 'WSW', 'WWS', 'WWW'];
+export const routes = combinations;
 export const routeText = (route: string) =>
   route
     .split('')
@@ -19,6 +20,8 @@ export function nextRoute(visited: string[], current: string) {
 }
 
 export function routeBook(records: RallyRecords, goal: RallyResult | null) {
+  const modern = records.course !== undefined;
+  const name = (route: string) => (modern ? equipment(route) : routeText(route));
   const visited = records.playedRoutes;
   const best = records.best;
   const rows = routes
@@ -27,20 +30,22 @@ export function routeBook(records: RallyRecords, goal: RallyResult | null) {
       return `<li class="${got ? 'found' : ''}">
       ${r
         .split('')
-        .map((c) => (c === 'S' ? '<b>弹</b>' : '<b class="wheel">轮</b>'))
+        .map(
+          (c, i) => '<b class="' + (c === 'S' ? '' : 'wheel') + '">' + moduleAt(i, c, modern).tag + '</b>',
+        )
         .join('')}
-      <span>${best?.route === r ? '最佳' : got ? '完成' : '待探索'}</span>
+      <span>${modern ? (got ? carName(r) : '未收集') : best?.route === r ? '最佳' : got ? '完成' : '待探索'}</span>
     </li>`;
     })
     .join('');
   return `<div class="rr-overlay"><section class="rr-sheet rr-book" role="dialog" aria-label="路线册">
-    <h2>路线册 <small>${visited.length}/8</small></h2>
-    <p>${best ? '最佳 ' + best.score + ' 分 · ' + routeText(best.route) : '三次装配，开出八条路线。金色是弹簧，蓝色是宽胎。'}</p>
+    <h2>${modern ? courses[records.course!].name + ' · 图鉴' : '路线册'} <small>${visited.length}/8</small></h2>
+    <p>${best ? '最佳 ' + best.score + ' 分 · ' + name(best.route) : modern ? '每次冲线收藏一款拼装车，金色和蓝色代表两种选择。' : '三次装配，开出八条路线。'}</p>
     <ul>${rows}</ul>
-    <label for="rr-code">${goal ? '好友目标 ' + goal.score + ' 分 · ' + routeText(goal.route) : '好友挑战'}</label>
+    <label for="rr-code">${goal ? '好友目标 ' + goal.score + ' 分 · ' + equipment(goal.route, !!goal.build) : '好友挑战'}</label>
     <div class="rr-code"><input id="rr-code" maxlength="2048" placeholder="粘贴挑战码或链接" autocomplete="off"><button data-do="accept">载入</button></div>
     <div class="rr-share" role="status"></div>
-    <div class="rr-row">${goal ? '<button class="rr-link" data-do="clear">退出挑战</button>' : ''}
+    <div class="rr-row">${records.playtest ? '<button data-do="stats" class="rr-link">本机记录</button>' : ''}${goal ? '<button class="rr-link" data-do="clear">退出挑战</button>' : ''}
     <button class="rr-button primary" data-do="home">返回首页</button></div>
   </section></div>`;
 }

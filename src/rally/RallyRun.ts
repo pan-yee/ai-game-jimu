@@ -1,8 +1,19 @@
+import { Build, courses, STOCK } from './Workshop';
 import type { RallyResult } from './RallyRecords';
 
 export type Part = 'spring' | 'wide';
 export type Side = -1 | 1;
-export type RunEvent = 'spring' | 'wide' | 'jump' | 'land' | 'brick' | 'hit' | 'boost' | 'sand' | 'bank';
+export type RunEvent =
+  | 'spring'
+  | 'wide'
+  | 'jump'
+  | 'land'
+  | 'brick'
+  | 'hit'
+  | 'boost'
+  | 'sand'
+  | 'bank'
+  | 'smash';
 export const LENGTH = 366;
 export const GATES = [32, 146, 260];
 export const BRIDGE = { launch: 18, near: 20, far: 34, land: 37, merge: 54 };
@@ -24,7 +35,23 @@ export interface TrackItem {
 }
 
 // Distances also drive the scenery, so changing a split never desynchronises its pickups.
-export function courseItems(): TrackItem[] {
+export const CASTLE = 359;
+export const FENCES = [68, 87];
+const openings = [
+  [0, 1, 0, -1, 0, 1],
+  [1, 0, -1, 0, 1, -1],
+  [-1, 1, 1, -1, -1, 1],
+];
+export function gateLane(course: number, stage: number, row: number) {
+  return openings[course][stage * 2 + row] * 4;
+}
+export function flight(d: number, stage: number, modern: boolean) {
+  const height = jumpHeight(d);
+  if (!modern) return height;
+  if (stage === 1) return Math.min(3.5, height * 1.65);
+  return stage === 2 ? height * 0.65 : height;
+}
+export function courseItems(build: Build | null = { course: 0, design: STOCK }): TrackItem[] {
   const items: TrackItem[] = [];
   const place = (d: number, x: number, kind: TrackItem['kind'] = 'brick', y = 0) =>
     items.push({ kind, d, x, y, used: false });
@@ -33,12 +60,21 @@ export function courseItems(): TrackItem[] {
     const s = sideOfSpring(i);
     for (let j = 0; j < 9; j++) {
       const offset = 6 + 5 * j;
-      place(gate + offset, s * 3.5, 'brick', jumpHeight(offset));
+      place(gate + offset, s * 3.5, 'brick', flight(offset, i, !!build));
     }
     for (let j = 0; j < 17; j++) {
       const offset = 5 + j * 2.75;
-      const wave = Math.sin(((offset - 5) * Math.PI) / 21);
+      const wave = Math.sin(((offset - 5) * Math.PI) / (21 - (build?.course ?? 0) * 2));
       place(gate + offset, -s * (3.5 + wave * (1.3 + i * 0.25)));
+    }
+    if (build) {
+      FENCES.forEach((offset, row) => {
+        const open = gateLane(build.course, i, row);
+        for (const x of [-4, 0, 4]) place(gate + offset, x, x === open ? 'boost' : 'barrier');
+        for (let j = 1; j <= 3; j++) place(gate + offset - j * 3, open);
+      });
+      if (i === 2) for (let j = 0; j < 4; j++) place(gate + 91 + j * 2.4, gateLane(build.course, i, 1));
+      return;
     }
     // Cross to the bonus strip or stay outside. The red blocks always leave room.
     const dir = i === 2 ? -1 : 1;
@@ -54,7 +90,44 @@ export function courseItems(): TrackItem[] {
 }
 
 export class RallyRun {
-  readonly items = courseItems();
+  readonly items: TrackItem[];
+  boosts = 0;
+  smashed = 0;
+  smashAge = 0;
+  private glide = 0;
+  private nextFence = 0;
+  get wheels() {
+    return [4, 3, 1, 0][this.hits];
+  }
+  get power() {
+    return 1 + Number(this.bricks >= 36) + Number(this.boosts >= 4);
+  }
+  get targetLane() {
+    if (!this.build || this.nextFence >= this.route.length * 2) return null;
+    const stage = Math.floor(this.nextFence / 2),
+      row = this.nextFence % 2;
+    return GATES[stage] + FENCES[row] - this.d > 26 ? null : gateLane(this.build.course, stage, row);
+  }
+  get guidance() {
+    const lane = this.targetLane;
+    if (lane !== null) return lane < 0 ? '← 走左侧绿门' : lane > 0 ? '走右侧绿门 →' : '点屏幕中间 · 走中门';
+    return this.build && this.d > 347 ? (this.smashed ? '城堡击破！' : '冲破积木城堡！') : '';
+  }
+  get currentTerrain() {
+    return this.route.length - 1;
+  }
+  get magnet() {
+    return !!this.build && this.route[2] === 'W';
+  }
+  get turbine() {
+    return !!this.build && this.route[2] === 'S';
+  }
+  get float() {
+    return !!this.build && this.route[1] === 'W';
+  }
+  get wings() {
+    return !!this.build && this.route[1] === 'S';
+  }
   x = 0;
   yaw = 0;
   d = 0;
@@ -78,7 +151,10 @@ export class RallyRun {
   constructor(
     private readonly notify: (event: RunEvent) => void = () => {},
     private readonly automatic = false,
-  ) {}
+    readonly build: Build | null = { course: 0, design: STOCK },
+  ) {
+    this.items = courseItems(build);
+  }
 
   get waitingGate() {
     const i = this.route.length;
@@ -113,6 +189,7 @@ export class RallyRun {
       hits: this.hits,
       score: this.score,
       route: this.route,
+      ...(this.build ? { build: { ...this.build } } : {}),
     };
   }
 
@@ -122,6 +199,11 @@ export class RallyRun {
       this.pending = side;
       this.target = side * 3.5;
     }
+  }
+  tapLane(side: Side | 0) {
+    if (this.waitingGate >= 0) {
+      if (side) this.choose(side);
+    } else this.steer(side * (this.build ? 4 : 3.5));
   }
   steer(x: number) {
     if (this.waitingGate >= 0 && Math.abs(x) >= 1.1) this.choose(x < 0 ? -1 : 1);
@@ -147,7 +229,19 @@ export class RallyRun {
       : this.part === 'spring' && this.lane
         ? 10.6
         : 8.3 + this.route.length * 0.36;
-    const cruising = this.slow ? 3 : base + (this.boost ? 4.6 : 0);
+    let cruising = this.slow ? 3 : base + (this.boost ? 4.6 : 0);
+    if (this.build && !this.slow) {
+      cruising =
+        (base +
+          (this.route[0] === 'W' && this.onSand ? 0.65 : 0) +
+          (this.float && this.onSand ? 0.8 : 0) +
+          (this.turbine ? 2.5 : 0) +
+          (this.wings && this.air ? 1.5 : 0)) *
+          courses[this.build.course].speed +
+        (this.boost ? 3 : 0);
+      if (this.hits === 2) cruising *= 0.89;
+      if (this.nextFence === 0 && this.targetLane !== null && this.build.course === 0) cruising *= 0.76;
+    }
     this.speed += (cruising - this.speed) * (1 - Math.exp(-dt * 6));
     // A player who hasn't made a choice can still read both signs. The timer stops once the car is stationary.
     if (gate >= 0 && !this.pending) {
@@ -156,7 +250,11 @@ export class RallyRun {
     this.d = Math.min(LENGTH, this.d + this.speed * dt);
     const aim = this.pending ? this.pending * 3.5 : this.target;
     const bounded = this.lane ? this.lane * clamp(aim * this.lane, 1.5, 5.75) : aim;
-    const move = clamp((bounded - this.x) * 10, -13, 13);
+    let move = clamp((bounded - this.x) * 10, -13, 13);
+    if (this.build?.course === 1 && !this.lane && gate < 0) {
+      this.glide += (move - this.glide) * (1 - Math.exp(-dt * (this.route[0] === 'W' ? 14 : 7)));
+      move = this.glide;
+    } else this.glide = 0;
     this.yaw += (move / 13 - this.yaw) * (1 - Math.exp(-dt * 10));
     this.x += move * dt;
     if (gate >= 0 && this.pending && this.d >= GATES[gate]) {
@@ -169,16 +267,28 @@ export class RallyRun {
       this.notify(this.part);
     }
     if (this.lane) {
-      const at = (offset: number) =>
-        oldD < GATES[this.route.length - 1] + offset && this.offset >= offset;
+      const at = (offset: number) => oldD < GATES[this.route.length - 1] + offset && this.offset >= offset;
       if (this.part === 'spring') {
-        this.air = jumpHeight(this.offset);
+        this.air = flight(this.offset, this.currentTerrain, !!this.build);
         if (at(BRIDGE.launch)) this.notify('jump');
         if (at(BRIDGE.land)) this.notify('land');
       } else if (at(12)) this.notify('sand');
-      if (at(BRIDGE.merge)) {
+      if (at(this.build ? 47 : BRIDGE.merge)) {
         this.lane = null;
-        this.target = this.x;
+        if (!this.build) this.target = this.x;
+      }
+    }
+    if (this.smashed) this.smashAge += dt;
+    if (this.build) {
+      if (
+        this.nextFence < 6 &&
+        this.d >= GATES[Math.floor(this.nextFence / 2)] + FENCES[this.nextFence % 2] - 1.1
+      )
+        this.nextFence++;
+      if (!this.smashed && this.d >= CASTLE - 1.55) {
+        this.smashed = this.power;
+        this.bank += this.smashed * 150;
+        this.notify('smash');
       }
     }
     // A single ordered cursor means a brick cannot be scored twice.
@@ -188,7 +298,17 @@ export class RallyRun {
       if (item.d > this.d + margin) break;
       this.nextItem++;
       const radius =
-        item.kind === 'barrier' ? 1.95 : item.kind === 'boost' ? 2 : this.onSand ? 1.65 : 1.4;
+        item.kind === 'barrier'
+          ? 1.95
+          : item.kind === 'boost'
+            ? 2
+            : this.magnet
+              ? 3.7
+              : this.build && this.route[0] === 'W'
+                ? 1.85
+                : this.onSand
+                  ? 1.65
+                  : 1.4;
       if (Math.abs(this.x - item.x) > radius || Math.abs(this.air - item.y) > 1) {
         if (item.kind === 'brick' && (!this.lane || item.x * this.lane > 0)) this.streak = 0;
         continue;
@@ -201,7 +321,8 @@ export class RallyRun {
         this.slow = 0.9;
         this.notify('hit');
       } else if (item.kind === 'boost') {
-        this.boost = 1.35;
+        this.boosts++;
+        this.boost = this.build && this.route[0] === 'S' ? 1.68 : 1.35;
         this.bank += 80;
         this.notify('boost');
       } else {

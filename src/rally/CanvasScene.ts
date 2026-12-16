@@ -9,6 +9,7 @@ export class CanvasScene {
   private height = 0;
   private part: Part = 'wide';
   private angle = 0;
+  private clock = 0;
 
   constructor(private mount: HTMLElement) {
     this.canvas.setAttribute('aria-hidden', 'true');
@@ -24,13 +25,33 @@ export class CanvasScene {
     this.canvas.height = Math.round(this.height * dpr);
     this.ctx.scale(dpr, dpr);
   }
-  preview(part: Part) { this.part = part; }
-  turn(amount: number) { this.angle += amount; }
-  reset() { this.angle = 0; }
+  preview(part: Part) {
+    this.part = part;
+  }
+  turn(amount: number) {
+    this.angle += amount;
+  }
+  reset() {
+    this.angle = 0;
+  }
   // The canvas track renders current part, boost, collision and jump state directly.
   effect() {}
-  render(run: RallyRun, _dt: number, lobby: boolean) {
-    drawTrack(this.ctx, this.width, this.height, run, lobby, this.part, this.angle);
+  render(run: RallyRun, _dt: number, lobby: boolean, studio = false) {
+    this.clock += _dt;
+    drawTrack(
+      this.ctx,
+      this.width,
+      this.height,
+      run,
+      lobby,
+      this.part,
+      this.angle,
+      this.clock,
+      false,
+      studio,
+    );
   }
-  dispose() { this.canvas.remove(); }
+  dispose() {
+    this.canvas.remove();
+  }
 }

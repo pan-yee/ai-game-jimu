@@ -1,5 +1,6 @@
 import * as T from 'three';
-import { BRIDGE, GATES, LENGTH, Part, RallyRun, sideOfSpring } from './RallyRun';
+import { courses } from './Workshop';
+import { CASTLE, BRIDGE, GATES, LENGTH, Part, RallyRun, sideOfSpring } from './RallyRun';
 
 const red = 0xef3946,
   white = 0xfffefa,
@@ -55,9 +56,43 @@ export class Track {
   private gleam = new Batch(this.root, this.box, this.lit, 400);
   private pad = new T.Group();
 
-  constructor() {
+  constructor(readonly course?: number) {
     for (let start = -12; start < LENGTH + 16; start += 30) this.section(start);
     this.root.add(this.pad);
+    if (this.course) {
+      const backdrop = new Batch(this.root, this.box, this.mat, 500);
+      for (const side of [-1, 1])
+        for (let j = 0; j < 46; j++) {
+          const d = -34 + j * 10;
+          const size = 4 + 6 * Math.abs(Math.cos(21 * j));
+          const x = side * (19 + 5 * Math.sin(36 * j));
+          const ice = this.course === 1;
+          backdrop.put(x, 0, d, 9, size, 8, ice ? 0x329feb : 0x492947, 0.74, side * 0.1);
+          backdrop.put(
+            x - (side * 0.1 * size) / 2,
+            size * 0.5,
+            d,
+            9.16,
+            1.1,
+            8.14,
+            ice ? white : 0xff5d13,
+            0.74,
+            side * 0.1,
+          );
+          backdrop.put(x * 1.6, 1, d, 10, size * 2.4, 10, ice ? 0x94edff : 0x773751, 0.8, -side * 0.24);
+          backdrop.put(
+            x * 1.6 + side * size * 0.27,
+            1 + size * 1.18,
+            d,
+            10.2,
+            1.4,
+            10.2,
+            ice ? white : 0xffbd3b,
+            0.8,
+            -side * 0.24,
+          );
+        }
+    }
     // Showroom turntable, removed the moment the race starts.
     const stand = new Batch(this.pad, this.disc, this.mat, 6);
     stand.put(0, 0.12, 0, 6.35, 0.27, 6.35, navy);
@@ -91,19 +126,18 @@ export class Track {
       for (const side of [-1, 1]) {
         const spring = side === split;
         const sand = side === -split && delta >= 12;
+        const special = this.course !== undefined && sand && gate > 0;
+        const road = courses[this.course ?? 0].road;
+        const lane = special
+          ? gate === 1
+            ? [0x0abbde, 0x02a5dc]
+            : [0xb58efa, 0x916ed2]
+          : [0xf3ac44, 0xf8bd5b];
         if (spring && delta >= BRIDGE.near && delta < BRIDGE.far) continue;
         const stripe = (d / 2) % 2 === 0;
         const xx = 3.5 * side;
         // Cream moulded roadway, contrasting route markings and red toy curbs.
-        boxes.put(
-          xx,
-          -0.26,
-          mid,
-          6.995,
-          0.52,
-          1.995,
-          sand ? (stripe ? 0xf3ac44 : 0xf8bd5b) : stripe ? 0xece6d3 : 0xe6dfc9,
-        );
+        boxes.put(xx, -0.26, mid, 6.995, 0.52, 1.995, (sand ? lane : road)[stripe ? 0 : 1]);
         boxes.put(side * 6.89, -0.52, mid, 0.46, 0.8, 2, blue);
         boxes.put(side * 6.88, 0.055, mid, 0.55, 0.18, 1.99, stripe ? red : white);
         boxes.put(side * 6.4, 0.012, mid, 0.13, 0.025, 2, white);
@@ -122,7 +156,15 @@ export class Track {
         if (sand) {
           for (let j = 0; j < 6; j++) {
             const x = side * (0.65 + ((d * 157 + j * 41) % 96) / 20);
-            dots.put(x, 0.02, d + 0.2 + (j % 3) * 0.78, 0.22, 0.05, 0.25, j % 2 ? 0xf8d882 : 0xd99030);
+            dots.put(
+              x,
+              0.02,
+              d + 0.2 + (j % 3) * 0.78,
+              0.22,
+              0.05,
+              0.25,
+              special ? (j % 2 ? 0xffffff : 0x84faff) : j % 2 ? 0xf8d882 : 0xd99030,
+            );
           }
         }
         if (spring && delta >= 12 && delta < 20) {
@@ -134,6 +176,31 @@ export class Track {
           boxes.put(side * 6.55, -2, mid, 0.82, 3.7, 1.16, 0x24548c);
           boxes.put(side * 6.9, 0.46, mid, 0.21, 0.86, 0.22, white);
           boxes.put(side * 6.9, 0.94, mid, 0.24, 0.3, 0.26, red);
+        }
+        if (this.course && d % 8 === 0) {
+          const size = 1.1 + Math.abs(Math.sin(d * 17)) * 3;
+          boxes.put(
+            side * 8.55,
+            0.1,
+            d,
+            1.5,
+            size * 2,
+            1.5,
+            this.course === 1 ? 0x63cfff : 0x412c53,
+            0.48,
+            side * 0.16,
+          );
+          boxes.put(
+            side * (8.55 - size * 0.16),
+            size,
+            d,
+            1.53,
+            0.44,
+            1.53,
+            this.course === 1 ? 0xeeffff : 0xff5c16,
+            0.48,
+            side * 0.16,
+          );
         }
         if (d > 5 && d % 20 === 4) {
           boxes.put(side * 7, 0.99, mid, 0.1, 2.2, 0.1, navy);
@@ -153,15 +220,7 @@ export class Track {
           }
           for (let i = 0; i < 20; i++)
             for (let j = 0; j < 2; j++)
-              boxes.put(
-                (i - 9.5) * 0.69,
-                5.35 + j * 0.68,
-                d,
-                0.69,
-                0.68,
-                0.52,
-                (i + j) % 2 ? white : navy,
-              );
+              boxes.put((i - 9.5) * 0.69, 5.35 + j * 0.68, d, 0.69, 0.68, 0.52, (i + j) % 2 ? white : navy);
           boxes.put(0, 6.48, d, 14, 0.25, 0.75, yellow);
         }
       }
@@ -179,10 +238,14 @@ export class Track {
       light = this.gleam;
     b.mesh.count = c.mesh.count = light.mesh.count = 0;
     if (!showroom) {
+      if (run.build && run.d > CASTLE - 64) this.castle(run);
       for (const item of run.items) {
         if (item.d > run.d + 54) break;
         if (item.d < run.d - 6 || item.used) continue;
-        const { x, d, kind } = item;
+        const { d, kind } = item;
+        let x = item.x;
+        if (run.magnet && kind === 'brick' && Math.abs(run.x - x) < 3.7 && d >= run.d)
+          x += (run.x - x) * Math.max(0, 1 - (d - run.d) / 5);
         if (kind === 'brick') {
           const y = item.y + 0.84 + 0.115 * Math.sin(time * 3 + d);
           const angle = time * 2.4 + d;
@@ -204,6 +267,9 @@ export class Track {
             light.put(x + 0.47, y + 0.55, d, 0.052, 0.42, 0.052, white);
           }
         } else if (kind === 'barrier') {
+          if (run.build) {
+            for (const side of [-1, 1]) b.put(x + side * 1.5, 0.6, d, 0.61, 1.18, 0.74, red);
+          }
           b.put(x, 0.06, d, 2.78, 0.12, 1.3, 0xae8c71);
           b.put(x, 0.29, d, 2.64, 0.4, 1.19, navy);
           b.put(x, 0.83, d, 2.48, 0.92, 0.9, red);
@@ -213,6 +279,14 @@ export class Track {
           }
           for (const s of [-1, 1]) light.put(x + s * 1.15, 1.16, d - 0.48, 0.12, 0.2, 0.08, 0xffcf38);
         } else {
+          if (run.build) {
+            for (const s of [-1, 1]) {
+              b.put(x + 1.85 * s, 1.55, d, 0.19, 3.1, 0.23, 0x008b75);
+              light.put(x + 1.85 * s, 1.58, d - 0.125, 0.11, 3.08, 0.02, 0x62ff9a);
+              b.put(x + 0.46 * s, 3.45, d, 1.14, 0.25, 0.26, 0x009570, 0, s * 0.48);
+              light.put(x + 0.46 * s, 3.48, d - 0.16, 1.06, 0.16, 0.13, 0x76ff95, 0, s * 0.48);
+            }
+          }
           b.put(x, 0.06, d, 3.1, 0.12, 4, 0x00979a);
           for (const s of [-1, 1])
             for (let j = -1; j <= 1; j++)
@@ -243,7 +317,33 @@ export class Track {
       b.put(x + side * 2.66, 1.65, d, 0.28, 3.3, 0.29, color);
       b.put(x + side * 2.66, 3.34, d, 0.39, 0.21, 0.39, white);
     }
-    if (spring) {
+    const stage = this.course === undefined ? 0 : GATES.indexOf(d);
+    if (stage === 1) {
+      for (const s of [-1, 1]) {
+        if (spring) {
+          b.put(x + s * 0.9, y, d, 2.08, 0.46, 0.74, yellow, 0, s * 0.25);
+          b.put(x + s * 1.8, y + 0.37, d, 0.3, 0.69, 0.73, red);
+          b.put(x + s * 0.85, y + 0.02, d - 0.39, 0.26, 0.45, 0.06, white, 0, s * 0.25);
+        } else {
+          b.put(x + s * 0.76, y, d, 0.86, 0.83, 2.12, blue, 0, 0, 0.46);
+          for (const k of [-1, 1])
+            b.put(x + s * 0.76, y + 0.26 * k, d - 0.56 * k, 0.88, 0.85, 0.3, white, 0, 0, 0.46);
+        }
+      }
+      b.put(x, y - 0.07, d, 0.84, 0.81, 1.26, spring ? red : 0x00d7ff);
+    } else if (stage === 2) {
+      if (spring) {
+        for (let k = -1; k <= 1; k++)
+          for (const s of [-1, 1])
+            b.put(x + s * 0.55, y + 0.69 * k, d, 1.45, 0.35, 0.45, k === 0 ? white : yellow, 0, -s * 0.47);
+      } else {
+        for (const s of [-1, 1]) {
+          b.put(x + s * 0.89, y, d, 0.62, 2, 0.59, 0x8b21e6);
+          b.put(x + s * 0.89, y + 0.93, d, 0.63, 0.6, 0.6, white);
+        }
+        b.put(x, y - 1, d, 2.4, 0.6, 0.59, 0xa335f3);
+      }
+    } else if (spring) {
       for (const dir of [-1, 1]) {
         b.put(x, y + dir * 1.05, d, 2.4, 0.33, 1.52, 0xf2780d);
         b.put(x, y + dir * 1.05 + 0.09, d, 2.4, 0.24, 1.53, yellow);
@@ -264,6 +364,47 @@ export class Track {
       c.put(x, y, d - 0.58, 1.54, 0.12, 1.54, blue, 0, 0, Math.PI / 2);
       c.put(x, y, d - 0.66, 0.87, 0.14, 0.87, white, 0, 0, Math.PI / 2);
     }
+  }
+  // Each brick tumbles on its own trajectory. A stronger impact flings the outer towers farther.
+  private castle(run: RallyRun) {
+    const t = run.smashAge;
+    if (t > 1.8) return;
+    const theme = [
+      [0x1468db, 0x0e9cfc],
+      [0x673ecc, 0x23bbef],
+      [0xae1e44, 0xff6622],
+    ][run.build!.course];
+    for (let col = -6; col <= 6; col++) {
+      const tower = Math.abs(col) >= 4;
+      for (let row = 0; row < (tower ? 8 : 5); row++) {
+        if (row === (tower ? 7 : 4) && col % 2 !== 0) continue;
+        const id = (col + 7) * 31 + row * 7;
+        const angle = Math.sin(id * 4.72);
+        const v = (run.smashed + 2) * 1.65;
+        const x = col + ((col > run.x ? 1 : -1) * 0.65 + angle * 0.46) * v * t;
+        const y = 0.42 + row * 0.83 + (3 + v * (0.54 + 0.5 * Math.cos(id))) * t - 9.8 * t * t;
+        const d = CASTLE + (1 + Math.sin(id * 7) * 0.7) * v * t;
+        if (y < -0.5) continue;
+        const tint =
+          row === 3 || row === 6 || row === 0
+            ? yellow
+            : tower && row === 5 && Math.abs(col) === 5
+              ? navy
+              : theme[(col + row + 8) % 2];
+        this.props.put(x, y, d, 0.985, 0.81, 1.35, tint, angle * t * 5, t * Math.sin(id) * 6, t * 4);
+        if (!t) {
+          for (const dx of [-0.24, 0.24]) this.studs.put(x + dx, y + 0.47, d, 0.29, 0.145, 0.32, tint);
+          if (Math.abs(col) < 2 && row === 2)
+            this.gleam.put(x, y, d - 0.695, 0.75, 0.5, 0.04, white, 0, col * 0.52);
+        }
+      }
+    }
+    if (!t)
+      for (const s of [-1, 1]) {
+        this.props.put(s * 5, 7.2, CASTLE, 0.1, 2.9, 0.1, navy);
+        this.props.put(s * 5 + 0.74, 8.23, CASTLE, 1.39, 0.84, 0.12, red);
+        this.gleam.put(s * 5 + 0.7, 8.23, CASTLE - 0.09, 0.44, 0.44, 0.04, yellow, 0, 0.79);
+      }
   }
   dispose() {
     this.root.traverse((o) => {

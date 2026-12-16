@@ -542,7 +542,7 @@
     width: min(91%, 460px);
   }
   .rr-title {
-    top: 15%;
+    top: max(77px, 12.5%);
     transform: translateX(-50%) rotate(-4deg) skew(-7deg);
   }
   .rr-title h1 {
@@ -722,7 +722,7 @@
     font-size: 11px;
   }
   .rr-title {
-    top: 14%;
+    top: max(68px, 12.5%);
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -836,5 +836,220 @@
   }
   .rr-drive > div {
     padding: 3px 6px;
+  }
+}
+.rally .rr-map {
+  background: var(--ink);
+  color: white;
+  padding: 0.35em 0.88em;
+}
+.rr-map:not(:disabled) svg:last-child {
+  color: var(--sun);
+}
+.rr-secondary {
+  display: flex;
+  width: min(100%, 410px, 52vh);
+  gap: 10px;
+  align-items: center;
+}
+.rr-secondary > * {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+}
+.rally .rr-daily svg {
+  color: #56f1d6;
+}
+.rr-notice.safe {
+  background: #00634f;
+  box-shadow:
+    0 3px 0 #003533,
+    0 0 0 2px #84ffcb;
+  color: white;
+}
+.rr-tasks .rr-row button,
+.rr-studio .rr-row button {
+  font-size: 14px;
+  padding: 0.5em 0.65em;
+  border-radius: 10px;
+  background: #d9ebfc;
+}
+.rr-studio {
+  position: absolute;
+  left: 5%;
+  top: 50%;
+  transform: translateY(-50%);
+  width: min(39%, 420px);
+  background: #fff9df;
+  border: 4px solid var(--ink);
+  border-radius: 24px;
+  padding: clamp(10px, 2.4vh, 24px);
+  box-shadow:
+    0 6px 0 var(--ink),
+    inset 0 -6px #ffd96b;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(6px, 1.6vh, 15px);
+  align-items: center;
+  max-height: 95%;
+  overflow: auto;
+  touch-action: pan-y;
+}
+.rr-studio .rr-row {
+  justify-content: space-between;
+  gap: 4px;
+}
+.rr-studio p {
+  font-size: 14px;
+}
+.rr-studio h2 {
+  font-size: clamp(18px, 3.5vh, 26px);
+}
+.rr-colors {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.rr-colors button {
+  width: 30px;
+  height: 30px;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  box-shadow: inset 0 -5px #00163840;
+}
+.rr-colors button[aria-pressed='true'] {
+  outline: 3px solid var(--ink);
+  outline-offset: 2px;
+}
+.rr-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 5px;
+  width: 100%;
+  padding: 8px;
+  border-radius: 14px;
+  background: var(--ink);
+}
+.rr-grid button {
+  border-radius: 7px;
+  background: #294870;
+  color: #9abce1;
+  height: clamp(29px, 6vh, 48px);
+  box-shadow: inset 0 -4px #00163835;
+}
+.rr-grid .level1 {
+  background: var(--paint);
+  color: white;
+}
+.rr-grid .level2 {
+  background: white;
+  color: var(--ink);
+}
+.rr-grid .level3 {
+  background: var(--sun);
+  color: var(--ink);
+}
+.rr-studio .rr-saves button {
+  border-bottom: 4px solid var(--ink);
+}
+.rally .rr-studio .rr-button {
+  font-size: 18px;
+  width: 100%;
+}
+@media (max-aspect-ratio: 113/100) {
+  .rr-secondary {
+    width: min(100%, 350px);
+  }
+  .rr-studio {
+    top: auto;
+    bottom: 1.6%;
+    left: 50%;
+    width: min(96%, 410px);
+    transform: translateX(-50%);
+    gap: 7px;
+    padding: 12px;
+  }
+  .rr-grid button {
+    height: clamp(26px, 4vh, 40px);
+  }
+  .rally:has(.rr-studio) {
+    background: linear-gradient(transparent 50%, #0a285687);
+  }
+}
+@media (max-width: 465px) {
+  .rr-brand {
+    font-size: 16px;
+    gap: 6px;
+  }
+  .rally .rr-best {
+    padding: 0 8px;
+    font-size: 12px;
+    gap: 4px;
+  }
+  .rr-tasks .rr-row button,
+  .rr-studio .rr-row button {
+    font-size: 12px;
+  }
+  .rr-drive > div {
+    font-size: 11px;
+  }
+  .rr-drive b {
+    white-space: nowrap;
+    font-size: clamp(10px, 3vw, 13px);
+  }
+  .rr-sheet {
+    padding: 18px 12px;
+  }
+  .rr-path {
+    font-size: 14px;
+  }
+  .rr-notice {
+    font-size: 13px;
+  }
+}
+@media (max-width: 365px) {
+  .rr-brand i {
+    display: none;
+  }
+  .rr-tools .rr-daily svg {
+    display: none;
+  }
+}
+@media (max-height: 535px) and (orientation: landscape) {
+  .rr-studio {
+    width: 42%;
+    left: 3%;
+    padding: 7px 12px;
+    gap: 5px;
+  }
+  .rr-studio .rr-row button {
+    font-size: 11px;
+    padding: 0.35em 0.7em;
+  }
+  .rr-grid {
+    gap: 4px;
+    padding: 5px;
+  }
+  .rr-grid button {
+    height: clamp(20px, 7vh, 34px);
+  }
+  .rr-studio p,
+  .rr-colors,
+  .rr-saves {
+    font-size: 12px;
+  }
+  .rr-colors button {
+    width: 23px;
+    height: 23px;
+  }
+  .rally .rr-studio .rr-button {
+    font-size: 14px;
+    min-height: 2.25em;
+  }
+  .rr-secondary {
+    width: 85%;
+  }
+  .rally .rr-secondary .rr-button {
+    font-size: 13px;
   }
 }
