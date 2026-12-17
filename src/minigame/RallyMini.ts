@@ -371,7 +371,8 @@ export function startMiniRally(pm: Platform) {
       case 'spring':
       case 'wide':
         records.choose(name, run.route.length - 1);
-        if (run.build && run.route.length > 1) say(equipment(run.route) + '！', 1.35);
+        if (run.lastPerfect) say('完美拼装 · 加速！', 1.1);
+        else if (run.build && run.route.length > 1) say(equipment(run.route) + '！', 1.35);
         else say(name === 'spring' ? '弹簧就位 · 准备起跳' : '宽胎就位 · 沙地寻宝', 1.4);
         fx(() => sound.playGarageSnap());
         if (!settings.sfxVolume || !api.createWebAudioContext) pm.vibrateShort();

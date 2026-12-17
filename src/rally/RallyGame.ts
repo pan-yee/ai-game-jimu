@@ -15,7 +15,8 @@ import { nextRoute, readChallengeInput, routeBook, routeText } from './RallyBook
 import { audioManager as sound } from '../audio/AudioManager';
 import { platformBridge as bridge } from '../systems/PlatformBridge';
 import { challengeHash, parseChallenge, RallyRecords, RallyResult } from './RallyRecords';
-import { clamp, GATES, LENGTH, lanePart, Part, RallyRun, RunEvent, Side } from './RallyRun';
+import { clamp, FIT, fitFraction, GATES, LENGTH, lanePart, Part, RallyRun, RunEvent, Side } from './RallyRun';
+import { rallyLogo } from './RallyLogo';
 import { RallyScene } from './RallyScene';
 import { CanvasScene } from './CanvasScene';
 
@@ -26,6 +27,11 @@ const paths = {
   magnet: 'M4 4v10a8 8 0 0016 0V4h-5v10a3 3 0 01-6 0V4zM4 9h5m6 0h5',
   calendar: 'M3 6h18v15H3zM7 3v5m10-5v5M3 11h18m-13 5 3 2 5-4',
   arrow: 'M5 12h14m-6-6 6 6-6 6',
+  launch: 'm4 5 7 7-7 7m9-14 7 7-7 7',
+  left: 'm15 5-7 7 7 7',
+  right: 'm9 5 7 7-7 7',
+  center: 'M5 19V5m14 14V5M12 19V5m-3 4 3-4 3 4',
+  drive: 'M4 16a9 9 0 1 1 16 0M12 14l5-6M5 20h14',
   back: 'M19 12H5m6-6-6 6 6 6',
   pause: 'M8 5v14M16 5v14',
   trophy: 'M6 3h12v6a6 6 0 0 1-12 0zM6 5H2q0 7 5 7m11-7h4q0 7-5 7m-5 3v5m-4 1h8',
@@ -88,6 +94,18 @@ export class RallyGame {
   private controlsKey = '';
   private promptUntil = 0;
   private transient = 0;
+  private laneButtons: HTMLButtonElement[] = [];
+  private marker?: HTMLElement;
+  private timing?: HTMLElement;
+  private courseLabel(course?: number) {
+    const name = course === undefined ? '经典海岛' : courses[course].name;
+    const arrows = !this.challenge;
+    return `<div class="rr-route">
+      ${arrows ? '<button data-do="previous" aria-label="上一赛道">' + icon('left') + '</button>' : ''}
+      <button class="rr-map" data-do="course" ${arrows ? '' : 'disabled'}>${icon('flag')} ${name} <b>/</b> ${LENGTH} m</button>
+      ${arrows ? '<button data-do="course" aria-label="下一赛道">' + icon('right') + '</button>' : ''}
+    </div>`;
+  }
   private hud!: Record<string, HTMLElement>;
 
   constructor(
@@ -160,22 +178,22 @@ export class RallyGame {
     const build = this.build;
 
     this.view.innerHTML = `
-      <div class="rr-home">
+      <div class="rr-home course-${build?.course ?? 0}">
         <header class="rr-top">
           <span class="rr-brand"><i class="rr-check"></i>积木小队</span>
           <div class="rr-tools">${!this.challenge ? '<button class="rr-best rr-daily" data-do="daily">' + icon('calendar') + (this.workshop.done ? '已摘星' : '每日挑战') + '</button>' : '<button class="rr-best" data-do="clear">退出挑战</button>'}<button class="rr-best" data-do="book"  title="路线册与好友挑战" aria-label="路线册与好友挑战">${icon('trophy')} ${best ? best.score : this.records.playedRoutes.length + '/8'}</button>
           <button class="rr-circle" data-do="settings" aria-label="音画设置">${icon('settings')}</button></div>
         </header>
         <section class="rr-title">
-          <button class="rr-map" data-do="course" ${this.challenge ? 'disabled' : ''}>${icon('flag')} ${build ? courses[build.course].name : '经典海岛'} <b> / </b> 366 m ${this.challenge ? '' : icon('arrow')}</button>
-          <h1>${build ? '疯狂<span>造车</span>' : '极速<span>拼装</span>'}</h1>
-          <p>${this.challenge ? '好友挑战 · ' + this.challenge.score + ' 分' : this.auto ? '自动装配 · 试驾模式' : build?.course === 0 ? '一路拼装，撞碎终点城堡！' : courses[build?.course ?? 0].detail}</p>
+          ${rallyLogo(!!build)}
+          <p class="${this.challenge || this.auto ? 'mode' : ''}">${this.challenge ? '好友挑战 · ' + this.challenge.score + ' 分' : this.auto ? '自动装配 · 试驾模式' : build?.course === 0 ? '一路拼装，撞碎终点城堡！' : courses[build?.course ?? 0].detail}</p>
+          ${this.courseLabel(build?.course)}
         </section>
         <div class="rr-preview" aria-label="试装零件">
           ${(['spring', 'wide'] as Part[]).map((p) => `<button data-do="${p}" aria-pressed="${p === this.preview}">${icon(p)}${partName(p)}</button>`).join('')}
         </div>
         <div class="rr-start">
-          <button class="rr-button primary" data-do="start">${this.challenge ? '接受挑战' : '开始飞驰'}${icon('arrow')}</button>
+          <button class="rr-button primary" data-do="start">${this.challenge ? '接受挑战' : '开始飞驰'}${icon('launch')}</button>
           <div class="rr-secondary">
             ${this.challenge ? '<button class="rr-button dark" data-do="book">挑战详情</button>' : '<button class="rr-button dark" data-do="garage">' + icon('brick') + ' 造车台</button>'}
             ${this.scene instanceof CanvasScene ? '<small class="rr-compat">2D 模式 · 战役需 WebGL 2</small>' : '<button class="rr-button dark" data-do="campaign">经典战役</button>'}
@@ -230,18 +248,20 @@ export class RallyGame {
       <div class="rr-race">
         <header class="rr-top">
           <div class="rr-panel rr-tally"><span>${icon('brick')}<b data-stat="bricks">0</b></span><span class="rr-hearts" data-stat="hp">${icon('heart').repeat(3)}</span></div>
+          <div class="rr-velocity">${icon('drive')}<strong data-stat="velocity">0</strong><small>km/h</small></div>
           <div class="rr-tools"><b class="rr-panel rr-time" data-stat="time">0.0 s</b><button class="rr-circle" data-do="pause" aria-label="暂停">${icon('pause')}</button></div>
         </header>
         <div class="rr-progress"><div><i data-stat="progress"></i>${GATES.map((g) => `<em style="left:${(g / LENGTH) * 100}%"></em>`).join('')}</div>${icon('flag')}</div>
         <div class="rr-notice" data-stat="notice" aria-live="polite"></div>
+        <div class="rr-reward" data-stat="reward" aria-live="polite"></div>
         <div class="rr-combo" data-stat="combo"></div>
         <div class="rr-controls" data-stat="controls"></div>
       </div>`;
     this.hud = {};
-    this.view
-      .querySelectorAll<HTMLElement>('[data-stat]')
-      .forEach((el) => (this.hud[el.dataset.stat!] = el));
+    this.view.querySelectorAll<HTMLElement>('[data-stat]').forEach((el) => (this.hud[el.dataset.stat!] = el));
     this.controlsKey = '';
+    this.laneButtons = [];
+    this.marker = this.timing = undefined;
     this.promptUntil = 0;
     this.renderHud();
     bridge.notifyGameplayStart();
@@ -258,6 +278,14 @@ export class RallyGame {
     el.classList.add('pop');
   }
 
+  private reward(text: string, kind: 'boost' | 'hit' | 'perfect') {
+    const el = this.hud.reward;
+    el.textContent = text;
+    el.className = 'rr-reward ' + kind;
+    void el.offsetWidth;
+    el.classList.add('show');
+  }
+
   private onEvent = (event: RunEvent) => {
     const r = this.run;
     this.scene.effect(event, r);
@@ -267,7 +295,12 @@ export class RallyGame {
         this.records.choose(event, r.route.length - 1);
         sound.playGarageSnap();
         bridge.vibrate('light');
-        if (r.build && r.route.length > 1) this.say(equipment(r.route) + '！', 1.35);
+        if (r.lastPerfect) {
+          this.reward('完美拼装', 'perfect');
+          sound.playRallyImpact('boost');
+        }
+        if (r.build && r.route.length > 1)
+          this.say(moduleAt(r.route.length - 1, r.route.slice(-1)).name + '就位！', 1.35);
         else this.say(event === 'spring' ? '弹簧就位 · 准备起跳' : '宽胎就位 · 沙地寻宝', 1.4);
         break;
       case 'jump':
@@ -281,7 +314,7 @@ export class RallyGame {
         );
         break;
       case 'land':
-        sound.playGarageSnap();
+        sound.playRallyImpact('land');
         break;
       case 'sand':
         this.say(
@@ -296,28 +329,34 @@ export class RallyGame {
       case 'brick':
       case 'bank':
         sound.playBrickPickup(event === 'bank');
+        if (event === 'bank') {
+          const el = this.hud.bricks;
+          el.classList.remove('bank');
+          void el.offsetWidth;
+          el.classList.add('bank');
+        }
         break;
       case 'boost':
-        sound.playTeleportWarp();
-        this.say('加速带 +80');
+        sound.playRallyImpact('boost');
+        this.reward('加速 +80', 'boost');
         break;
       case 'smash':
         this.say('城堡击破 +' + r.smashed * 150, 2);
-        sound.playBrickExplosion('boss');
+        sound.playRallyImpact('smash');
         bridge.vibrate('medium');
         break;
       case 'hit':
-        sound.playBrickExplosion('small');
+        sound.playRallyImpact('hit');
         bridge.vibrate('medium');
-        this.say(
+        this.reward(
           r.build
             ? r.crashed
               ? '车身散架了'
               : r.hits === 2
                 ? '只剩一个轮子！'
                 : '掉了一个轮子！'
-            : '撞上路障，避开红白条纹！',
-          1.1,
+            : '撞上路障！',
+          'hit',
         );
         this.hud.hp.children[3 - r.hits].classList.add('lost');
         break;
@@ -332,6 +371,8 @@ export class RallyGame {
     };
     set(h.bricks, String(r.bricks));
     set(h.time, r.time.toFixed(1) + ' s');
+    set(h.velocity, String(Math.round(r.speed * 3.6)));
+    h.velocity.parentElement!.classList.toggle('boost', !!r.boost);
     h.progress.style.transform = 'scaleX(' + r.d / LENGTH + ')';
     const index = r.waitingGate;
     if (r.targetLane !== null) {
@@ -344,9 +385,45 @@ export class RallyGame {
       set(h.notice, r.build ? r.guidance : warn ? '躲开红白路障' : r.d > LENGTH - 25 ? '冲向终点！' : '');
     }
     set(h.combo, r.streak >= 3 ? (r.streak % 5 === 0 ? '连收 +50' : '连收 ×' + r.streak) : '');
-    const key = [index, r.pending, r.route, r.offset >= 54, r.boosts, r.hits].join('|');
-    if (this.controlsKey === key) return;
+    const key = [index, r.route, r.boosts, !r.build && !!r.lane].join('|');
+    if (this.controlsKey !== key) this.updateControls(key, index);
+    if (this.timing && this.marker) {
+      const active = r.inWindow && !r.pending;
+      const label = r.pending
+        ? r.perfectPending
+          ? '完美拼装 · 加速就绪'
+          : '已选 ' + moduleAt(index, lanePart(index, r.pending) === 'spring' ? 'S' : 'W').name
+        : active
+          ? '现在选，完美加速！'
+          : r.fitDistance < FIT.end
+            ? '选一件装上车'
+            : '指针进金区时选件加速';
+      set(this.timing, label);
+      this.timing.parentElement!.classList.toggle('lit', active || r.perfectPending);
+      const bar = this.marker.parentElement!;
+      const hidden = !!r.pending || r.fitDistance < FIT.end;
+      if (bar.hidden !== hidden) bar.hidden = hidden;
+      if (!hidden) this.marker.style.left = fitFraction(r.fitDistance) * 100 + '%';
+    }
+    const target = r.targetLane;
+    const selected = Math.round(clamp(r.target / 4, -1, 1));
+    for (const button of this.laneButtons) {
+      if (button.dataset.side !== undefined) {
+        const state = String(Number(button.dataset.side) === r.pending);
+        if (button.getAttribute('aria-pressed') !== state) button.setAttribute('aria-pressed', state);
+      } else {
+        const side = Number(button.dataset.steer);
+        button.classList.toggle('suggest', target !== null && side * 4 === target);
+        button.classList.toggle('chosen', side === selected);
+      }
+    }
+  }
+
+  private updateControls(key: string, index: number) {
+    const r = this.run,
+      h = this.hud;
     this.controlsKey = key;
+    this.timing = this.marker = undefined;
     h.progress.parentElement!.querySelectorAll('em').forEach((el, i) => {
       el.className = r.route[i] || (index === i ? 'next' : '');
     });
@@ -357,27 +434,45 @@ export class RallyGame {
         return `<button class="rr-part ${p}" data-do="pick" data-side="${side}" aria-pressed="${side === r.pending}">
           ${icon(mod.icon)}<span>${mod.name}<small>${mod.hint}</small></span></button>`;
       };
-      h.controls.innerHTML = `<div class="rr-choice"><b>${r.build ? ['底盘', '海空套件', '冲刺套件'][index] : nameOf(index)} · ${index === 0 ? '选一件装上车' : '加装零件'}　${index + 1}/3</b><div>${opt(-1)}${opt(1)}</div></div>`;
+      const prompt = r.build
+        ? `<b class="rr-fit"><span>${index + 1}/3</span><strong></strong>
+          <i style="--from:${fitFraction(FIT.begin) * 100}%;--to:${fitFraction(FIT.end) * 100}%"><em></em></i></b>`
+        : `<b>${nameOf(index)} · 选一件装上车　${index + 1}/3</b>`;
+      h.controls.innerHTML = `<div class="rr-choice">${prompt}<div>${opt(-1)}${opt(1)}</div></div>`;
+      if (r.build) {
+        this.timing = h.controls.querySelector('strong')!;
+        this.marker = h.controls.querySelector('em')!;
+      }
+    } else if (r.build) {
+      const title = this.auto ? '自动装配' : !r.part ? '点按或拖动变道' : equipment(r.route);
+      const button = (side: Side | 0, label: string, arrow: keyof typeof paths) =>
+        `<button data-steer="${side}" aria-label="${label}">${icon(arrow)}<span>${label}</span></button>`;
+      h.controls.innerHTML = `<div class="rr-steering">
+        <div class="rr-kit"><span>${title}</span><b>绿门 ${r.boosts}/6</b></div>
+        <div class="rr-drive lanes">${button(-1, '左转', 'back')}${button(0, '中路', 'center')}${button(1, '右转', 'arrow')}</div>
+      </div>`;
     } else {
       h.controls.innerHTML = `<div class="rr-drive">
         <button data-steer="-1" aria-label="左转">${icon('back')}</button>
-        <div><b>${r.part ? (r.build ? equipment(r.route) : icon(r.part) + partName(r.part) + ' · ' + nameOf(r.route.length - 1)) : '向左右拖动'}</b>
-          <small>${this.auto ? '自动装配' : !r.part ? (r.build ? '← 左 · ↓ 中 · → 右' : '也可用 ← → 操控') : r.build ? '点左 / 中 / 右变道 · 绿门 ' + r.boosts + '/6' : r.lane ? '沿路线收集金砖' : '避路障 · 过绿带加速'}</small></div>
+        <div><b>${r.part ? icon(r.part) + partName(r.part) + ' · ' + nameOf(r.route.length - 1) : '向左右拖动'}</b>
+          <small>${!r.part ? '也可用 ← → 操控' : r.lane ? '沿路线收集金砖' : '避路障 · 过绿带加速'}</small></div>
         <button data-steer="1" aria-label="右转">${icon('arrow')}</button>
       </div>`;
     }
+    this.laneButtons = Array.from(h.controls.querySelectorAll('button'));
   }
 
   private pause = () => {
     if (this.state !== 'race') return;
     this.state = 'paused';
+    sound.stopDrive();
     this.resetInput();
     bridge.notifyGameplayStop();
     this.view.insertAdjacentHTML(
       'beforeend',
       `<div class="rr-overlay">
       <section class="rr-sheet"><i class="rr-check"></i><h2>休息一下</h2>
-      <p>${this.run.build ? '点左、中、右或按 ← ↓ → 变道。三次碰撞会散架。集齐 36 块金砖、通过 4 道绿门，各多得 150 分城堡奖励。' : '左右拖动或按方向键转向，撞上三次路障就会散架。连续收集 5 块金砖加 50 分。'}</p>
+      <p>${this.run.build ? '点左、中、右或按 ← ↓ → 变道。指针进入金色区时选零件，拼装后立即加速。三次碰撞会散架。集齐 36 块金砖、通过 4 道绿门，各多得 150 分城堡奖励。' : '左右拖动或按方向键转向，撞上三次路障就会散架。连续收集 5 块金砖加 50 分。'}</p>
       <button class="rr-button primary" data-do="resume">继续比赛 ${icon('arrow')}</button>
       <button class="rr-button dark" data-do="retry">${icon('retry')} 重新出发</button>
       <button class="rr-link" data-do="home">返回首页</button></section></div>`,
@@ -397,6 +492,7 @@ export class RallyGame {
       result = r.result;
     const win = r.finished;
     const prev = this.records.last;
+    const discovered = !!r.build && win && !this.records.playedRoutes.includes(r.route);
     const changed = win && this.records.finish(result);
     if (!win) this.records.crash(r.d, r.time);
     const daily =
@@ -429,21 +525,21 @@ export class RallyGame {
           ' · 绿门 ' +
           r.boosts +
           '/6' +
-          (next ? ' · 再试 ' + equipment(next) : ' · 图鉴集齐！')
+          (next ? '<span>再试 ' + equipment(next) + '</span>' : ' · 图鉴集齐！')
       : win
         ? next
           ? '下一条试试 ' + routeText(next)
           : '八条路线全部跑通！挑战自己的最高分。'
         : '从红白路障旁绕过，绿色箭头可以加速。';
-    this.view.innerHTML = `<div class="rr-overlay"><section class="rr-sheet result">
+    this.view.innerHTML = `<div class="rr-overlay${this.podium ? ' rr-podium' : ''}"><section class="rr-sheet result">
       <div class="rr-ribbon">${icon(win ? 'trophy' : 'flag')} ${caption}</div>
       <h2>${result.score}<small> 分</small></h2>
       <div class="rr-summary">
         <div><b>${win ? timeText(result.seconds) : Math.floor(r.d) + ' m'}</b>${win ? '用时' : '距离'}</div>
         <div><b>${r.bricks}</b>金砖</div><div><b>×${r.maxStreak}</b>最高连收</div>
       </div>
-      <div class="rr-path">${r.build ? (win ? carName(r.route) + ' · ' : '') + equipment(r.route) : routeText(result.route) || '尚未装配'}</div>
-      <small>${r.build ? '收藏' : '探索路线'} ${this.records.playedRoutes.length}/8　${compare}</small>
+      <div class="rr-path">${r.build ? (win ? '<b>' + (discovered ? '新车入册 · ' : '') + carName(r.route) + '</b>' : '') + equipment(r.route) : routeText(result.route) || '尚未装配'}</div>
+      <small>${r.perfectCount ? '<span class="rr-stars">完美拼装 ' + '★'.repeat(r.perfectCount) + '☆'.repeat(3 - r.perfectCount) + '</span>　' : ''}${r.build ? '收藏' : '探索路线'} ${this.records.playedRoutes.length}/8${compare ? '　' + compare : ''}</small>
       <p>${tip}</p>
       <button class="rr-button primary" data-do="retry">${icon('retry')} 同图再来</button>
       <div class="rr-row"><button class="rr-link" data-do="home">回首页</button>
@@ -451,6 +547,11 @@ export class RallyGame {
       ${win && challengeHash(result) ? `<button class="rr-link" data-do="share">${icon('share')} 挑战好友</button>` : ''}</div>
       <div class="rr-share" aria-live="polite"></div>
     </section></div>`;
+  }
+  private get podium() {
+    return (
+      this.state === 'result' && this.run.finished && !!this.run.build && this.scene instanceof RallyScene
+    );
   }
   private loadGoal(clear = false) {
     const input = this.view.querySelector<HTMLInputElement>('#rr-code')!;
@@ -485,11 +586,7 @@ export class RallyGame {
         await navigator.share({
           title: '积木小队',
           text:
-            '我用' +
-            equipment(result.route, !!result.build) +
-            '跑出' +
-            result.score +
-            '分，来挑战我的纪录！',
+            '我用' + equipment(result.route, !!result.build) + '跑出' + result.score + '分，来挑战我的纪录！',
           url: value,
         });
         label.textContent = '已打开分享';
@@ -512,6 +609,11 @@ export class RallyGame {
   }
 
   private click = (e: MouseEvent) => {
+    const lane = (e.target as Element).closest<HTMLButtonElement>('button[data-steer]');
+    if (lane && e.detail === 0 && this.state === 'race') {
+      this.run.tapLane(Number(lane.dataset.steer) as Side | 0);
+      return;
+    }
     const btn = (e.target as Element).closest<HTMLButtonElement>('button[data-do]');
     if (!btn) return;
     sound.unlock();
@@ -546,6 +648,7 @@ export class RallyGame {
         this.home();
         break;
       case 'map':
+      case 'previous':
       case 'course':
       case 'today':
       case 'next': {
@@ -555,7 +658,7 @@ export class RallyGame {
             ? this.workshop.daily.course
             : op === 'map'
               ? +value
-              : (this.workshop.build.course + 1) % 3;
+              : (this.workshop.build.course + (op === 'previous' ? courses.length - 1 : 1)) % courses.length;
         this.workshop.save({ ...this.workshop.build, course });
         this.home();
         if (op === 'today' || op === 'next') this.start();
@@ -678,6 +781,10 @@ export class RallyGame {
       return;
     const b = (e.target as Element).closest('button');
     if (b && !b.dataset.steer) return;
+    if (b?.dataset.steer === '0') {
+      this.run.tapLane(0);
+      return;
+    }
     if (this.state === 'garage' && (e.target as Element).closest('.rr-studio')) return;
     const side = Number(b?.dataset.steer ?? 0) as Side | 0;
     this.view.setPointerCapture(e.pointerId);
@@ -698,7 +805,9 @@ export class RallyGame {
     if (Math.abs(delta) > 5) p.dragged = true;
     if (!p.dragged) return;
     if (this.state === 'lobby' || this.state === 'garage') this.scene.turn((p.last - e.clientX) * 0.014);
-    else this.run.steer(p.origin + (delta * 16) / Math.min(700, innerWidth));
+    else if (this.run.waitingGate >= 0) {
+      if (Math.abs(delta) >= 16) this.run.choose(delta < 0 ? -1 : 1);
+    } else this.run.steer(p.origin + (delta * 16) / Math.min(700, innerWidth));
     p.last = e.clientX;
   };
   private up = (e: PointerEvent) => {
@@ -721,7 +830,7 @@ export class RallyGame {
   private resize = () => {
     this.scene.resize();
     if (this.state === 'paused' || this.state === 'book' || this.state === 'result') {
-      this.scene.render(this.run, 0, this.state === 'book');
+      this.scene.render(this.run, 0, this.state === 'book', false, this.podium);
     }
   };
   private hidden = () => {
@@ -737,14 +846,15 @@ export class RallyGame {
         this.pointer?.side ||
         Number(this.pressed.has('ArrowRight') || this.pressed.has('KeyD')) -
           Number(this.pressed.has('ArrowLeft') || this.pressed.has('KeyA'));
-      if (dir) this.nudge(dir < 0 ? -1 : 1);
+      if (dir && !this.run.build) this.nudge(dir < 0 ? -1 : 1);
       this.run.advance(dt);
       this.renderHud();
       if (this.run.over) {
+        sound.stopDrive();
         this.ending = this.run.build ? (this.run.finished ? 0.62 : 0.78) : 0;
         this.state = 'ending';
         this.resetInput();
-      }
+      } else sound.updateDrive(this.run.speed, !!this.run.boost, this.run.air, this.run.yaw);
     } else if (this.state === 'ending') {
       if (this.run.smashed) this.run.smashAge += dt;
       this.ending -= dt;
@@ -760,9 +870,11 @@ export class RallyGame {
       dt,
       this.state === 'lobby' || this.state === 'garage' || this.state === 'daily',
       this.state === 'garage',
+      this.podium,
     );
   };
   dispose() {
+    sound.stopDrive();
     this.abort.abort();
     cancelAnimationFrame(this.frame);
     bridge.notifyGameplayStop();

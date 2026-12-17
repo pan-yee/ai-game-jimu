@@ -15,6 +15,8 @@ const { outputFiles } = await build({
 const {
   RallyRun,
   GATES,
+  FIT,
+  fitFraction,
   Workshop,
   combinations,
   patterns,
@@ -83,6 +85,45 @@ test('builds retain all three modules, favor different goals and can finish on o
   const wounded = drive(0, 'WSW', { style: 'damage' }).run;
   assert.ok(wounded.finished && wounded.wheels === 1 && wounded.hits === 2);
   assert.ok(wounded.score < drive(0, 'WSW').run.score);
+});
+
+test('the fit marker tracks the playable window, rewarding a first timed choice exactly once', () => {
+  assert.equal(fitFraction(FIT.approach), 0);
+  assert.equal(fitFraction(FIT.stop), 1);
+  assert.ok(fitFraction(FIT.begin) < fitFraction(FIT.end));
+  for (const fps of [10, 30, 60, 144]) {
+    for (const course of [0, 1, 2]) {
+      const { run } = drive(course, 'SWS', { fps });
+      assert.equal(run.perfectCount, 3);
+      assert.equal(run.boosts, 6);
+      assert.equal(run.perfectPending, false);
+      const early = new RallyRun(undefined, false, { course, design: STOCK });
+      for (let f = 0; f < 8 * fps && !early.route; f++) {
+        if (early.waitingGate >= 0) early.choose(-1);
+        early.advance(1 / fps);
+      }
+      assert.equal(early.route, 'S');
+      assert.equal(early.bricks, 5);
+      assert.equal(early.perfectCount, 0);
+      assert.equal(early.boost, 0);
+    }
+  }
+});
+
+test('holding a perfect choice keeps the bonus, but reversing it, waiting and legacy runs do not', () => {
+  for (const mode of ['hold', 'reverse', 'late', 'v1']) {
+    const run = new RallyRun(undefined, false, mode === 'v1' ? null : { course: 0, design: STOCK });
+    run.advance(mode === 'late' ? 12 : 2.6);
+    assert.equal(run.inWindow, mode === 'hold' || mode === 'reverse');
+    run.choose(1);
+    run.choose(mode === 'reverse' ? -1 : 1);
+    assert.equal(run.perfectPending, mode === 'hold');
+    run.advance(mode === 'late' ? 1.1 : 1.8);
+    assert.equal(run.route, mode === 'reverse' ? 'S' : 'W');
+    assert.equal(run.perfectCount, mode === 'hold' ? 1 : 0);
+    assert.equal(run.boost > 0, mode === 'hold');
+    assert.equal(run.boosts, 0);
+  }
 });
 test('v2 challenges carry a bounded custom car, isolate track scores and preserve v1', () => {
   const saved = new Map([['block_squad_rally_v1_manual', 'old']]);

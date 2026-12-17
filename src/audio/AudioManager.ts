@@ -8,6 +8,47 @@ const BGM_PATHS: Record<BgmTrackId, string> = {
   boss: './audio/bgm_boss.mp3',
 };
 
+// A single second of motor and rolling noise, shared by every run. Integer
+// cycles make the motor loop cleanly, even when its pitch changes on a jump.
+function makeRallyMix(ctx: AudioContext, volume: number) {
+  const output = ctx.createGain();
+  output.gain.value = volume;
+  output.connect(ctx.destination);
+  const rate = 16000;
+  const motor = ctx.createBuffer(1, rate, rate);
+  const road = ctx.createBuffer(1, rate, rate);
+  const drive = motor.getChannelData(0);
+  const noise = road.getChannelData(0);
+  let low = 0, high = 0;
+  for (let i = 0; i < rate; i++) {
+    const t = 2 * Math.PI * i / rate;
+    const phase = 45 * t + 0.15 * Math.sin(5 * t) + 0.08 * Math.sin(11 * t);
+    drive[i] = 0.23 * Math.sin(phase) + 0.44 * Math.sin(2 * phase) +
+      0.22 * Math.sin(4 * phase) + 0.08 * Math.sin(7 * phase);
+    const white = Math.random() * 2 - 1;
+    high += 0.42 * (white - high);
+    low += 0.08 * (high - low);
+    noise[i] = (high - low) * Math.min(1, i / 80, (rate - 1 - i) / 80);
+  }
+  return { output, motor, road };
+}
+
+function startLoop(ctx: AudioContext, buffer: AudioBuffer, output: GainNode) {
+  const source = ctx.createBufferSource();
+  const level = ctx.createGain();
+  source.buffer = buffer;
+  source.loop = true;
+  level.gain.value = 0;
+  source.connect(level);
+  level.connect(output);
+  source.onended = () => {
+    source.disconnect();
+    level.disconnect();
+  };
+  source.start();
+  return { source, gain: level.gain };
+}
+
 /**
  * Dual-layer Commercial Audio Engine:
  * 1) Real studio-grade Lyria 3.5 BGM tracks with smooth crossfading & low-HP danger pulse
@@ -20,6 +61,8 @@ export class AudioManager {
   private _currentTrack: BgmTrackId | null = null;
   private _bgmElements: Partial<Record<BgmTrackId, HTMLAudioElement>> = {};
   private _unlocked = false;
+  private _rallyMix?: ReturnType<typeof makeRallyMix>;
+  private _drive?: { motor: ReturnType<typeof startLoop>; road: ReturnType<typeof startLoop>; next: number };
 
   // ASMR brick pickup pitch chain (increments +0.03 per brick up to 24)
   private _pickupChain = 0;
@@ -29,14 +72,23 @@ export class AudioManager {
   // Mini-games play their music through the SDK, but use the same synthesizer
   // for the click, pickup pitch chain, suspension, boost and finish effects.
   public attachNativeSfx(context: AudioContext | null): void {
+    if (context !== this._ctx) {
+      this.stopDrive();
+      this._rallyMix?.output.disconnect();
+      this._rallyMix = undefined;
+    }
     this._ctx = context;
   }
 
   public unlock(): void {
-    if (!this._ctx) {
+    if (!this._ctx && typeof window !== 'undefined') {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (AudioCtx) {
-        this._ctx = new AudioCtx();
+        try {
+          this._ctx = new AudioCtx();
+        } catch {
+          // Some embedded browsers expose a constructor but deny audio output.
+        }
       }
     }
     if (this._ctx && this._ctx.state === 'suspended') {
@@ -53,6 +105,10 @@ export class AudioManager {
   public setVolumes(bgm: number, sfx: number): void {
     this._bgmVolume = Math.max(0, Math.min(1, bgm));
     this._sfxVolume = Math.max(0, Math.min(1, sfx));
+    if (this._rallyMix) {
+      this._rallyMix.output.gain.value = this._sfxVolume;
+      if (this._sfxVolume <= 0.001) this.stopDrive();
+    }
     if (this._currentTrack) {
       const el = this._bgmElements[this._currentTrack];
       if (el) {
@@ -115,6 +171,86 @@ export class AudioManager {
       this._ctx.resume?.()?.catch?.(() => {});
     }
     return this._ctx;
+  }
+
+  // Drive is updated from the render loop. Only user gestures should wake a
+  // suspended context; use the audio clock to smooth and throttle changes.
+  public updateDrive(speed: number, boost: boolean, air: number, sliding: number): void {
+    const ctx = this._ctx;
+    if (!ctx || ctx.state !== 'running' || this._sfxVolume <= 0.001 || speed < 0.1) {
+      this.stopDrive();
+      return;
+    }
+    const now = ctx.currentTime;
+    if (this._drive && now < this._drive.next) return;
+    const mix = this._rallyMix ??= makeRallyMix(ctx, this._sfxVolume);
+    const loops = this._drive ??= {
+      motor: startLoop(ctx, mix.motor, mix.output),
+      road: startLoop(ctx, mix.road, mix.output),
+      next: 0,
+    };
+    loops.next = now + 1 / 30;
+    const pace = Math.min(1, speed / 18);
+    const lift = Math.min(1, Math.max(0, air));
+    const slide = Math.min(1, Math.abs(sliding)) * (1 - lift);
+    const revs = 0.74 + pace * 0.91 + lift * 0.13 + (boost ? 0.15 : 0);
+    loops.motor.source.playbackRate.setTargetAtTime(revs, now, 0.065);
+    loops.motor.gain.setTargetAtTime((0.031 + 0.046 * pace) * (1 - lift * 0.6), now, 0.045);
+    loops.road.source.playbackRate.setTargetAtTime(0.46 + 0.48 * pace + 0.4 * slide, now, 0.045);
+    loops.road.gain.setTargetAtTime(0.042 * pace + 0.056 * slide + (boost ? 0.028 : 0), now, 0.03);
+  }
+
+  public stopDrive(): void {
+    if (!this._drive || !this._ctx) return;
+    const now = this._ctx.currentTime;
+    for (const loop of [this._drive.motor, this._drive.road]) {
+      loop.gain.setTargetAtTime(0, now, 0.008);
+      loop.source.stop(now + 0.05);
+    }
+    this._drive = undefined;
+  }
+
+  public playRallyImpact(kind: 'land' | 'hit' | 'boost' | 'smash'): void {
+    const ctx = this._ctx;
+    if (!ctx || ctx.state !== 'running' || this._sfxVolume <= 0.001) return;
+    const mix = this._rallyMix ??= makeRallyMix(ctx, this._sfxVolume);
+    const now = ctx.currentTime;
+    const tone = (delay: number, from: number, to: number, peak: number, seconds: number) => {
+      const t = now + delay;
+      const osc = ctx.createOscillator();
+      const level = ctx.createGain();
+      osc.type = kind === 'boost' ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(from, t);
+      osc.frequency.exponentialRampToValueAtTime(to, t + seconds);
+      level.gain.setValueAtTime(0, t);
+      level.gain.linearRampToValueAtTime(peak, t + (kind === 'boost' ? 0.034 : 0.003));
+      level.gain.exponentialRampToValueAtTime(0.0001, t + seconds);
+      osc.connect(level);
+      level.connect(mix.output);
+      osc.start(t);
+      osc.stop(t + seconds);
+    };
+    switch (kind) {
+      case 'land':
+        tone(0, 186, 56, 0.25, 0.18);
+        tone(0.032, 530, 186, 0.09, 0.075);
+        break;
+      case 'hit':
+        tone(0, 290, 63, 0.31, 0.23);
+        tone(0.006, 1380, 395, 0.12, 0.083);
+        tone(0.084, 675, 223, 0.085, 0.14);
+        break;
+      case 'boost':
+        tone(0, 166, 660, 0.14, 0.27);
+        tone(0.068, 330, 990, 0.088, 0.29);
+        break;
+      case 'smash':
+        tone(0, 220, 48, 0.4, 0.43);
+        for (const [i, hz] of [1170, 810, 1430, 610, 1010, 750].entries()) {
+          tone(0.014 + i * 0.035 + i * i * 0.005, hz, hz * 0.41, 0.18 - i * 0.022, 0.093);
+        }
+        break;
+    }
   }
 
   /** 1. Crisp ABS plastic brick pickup click with +0.03 semitone pitch ramp */

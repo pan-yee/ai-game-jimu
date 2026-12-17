@@ -16,6 +16,10 @@ export type RunEvent =
   | 'smash';
 export const LENGTH = 366;
 export const GATES = [32, 146, 260];
+// The marker traverses the strip as the car approaches the automatic stopping point.
+export const FIT = { approach: 26, begin: 15, end: 8, stop: 5 };
+export const fitFraction = (distance: number) =>
+  clamp((FIT.approach - distance) / (FIT.approach - FIT.stop), 0, 1);
 export const BRIDGE = { launch: 18, near: 20, far: 34, land: 37, merge: 54 };
 export const sideOfSpring = (index: number): Side => (index === 1 ? 1 : -1);
 export const lanePart = (index: number, side: Side): Part =>
@@ -144,6 +148,9 @@ export class RallyRun {
   part: Part | null = null;
   lane: Side | null = null;
   pending: Side | null = null;
+  private tuned = false;
+  lastPerfect = false;
+  perfectCount = 0;
   target = 0;
   bank = 0;
   private nextItem = 0;
@@ -158,7 +165,18 @@ export class RallyRun {
 
   get waitingGate() {
     const i = this.route.length;
-    return i < GATES.length && this.d >= GATES[i] - 26 ? i : -1;
+    return i < GATES.length && this.d >= GATES[i] - FIT.approach ? i : -1;
+  }
+  get fitDistance() {
+    return (GATES[this.route.length] ?? Infinity) - this.d;
+  }
+  get inWindow() {
+    return (
+      !!this.build && this.waitingGate >= 0 && this.fitDistance <= FIT.begin && this.fitDistance >= FIT.end
+    );
+  }
+  get perfectPending() {
+    return this.tuned && !!this.pending;
   }
   get offset() {
     return this.route.length ? this.d - GATES[this.route.length - 1] : -100;
@@ -194,8 +212,10 @@ export class RallyRun {
   }
 
   choose(side: Side) {
-    if (this.pending && GATES[this.route.length] - this.d < 5) return;
+    // Holding a key or sending repeated drag events must not retime a choice.
+    if (this.pending && (side === this.pending || this.fitDistance < FIT.stop)) return;
     if (this.waitingGate >= 0 && !this.automatic && !this.over) {
+      this.tuned = !this.pending && this.inWindow;
       this.pending = side;
       this.target = side * 3.5;
     }
@@ -245,10 +265,15 @@ export class RallyRun {
     this.speed += (cruising - this.speed) * (1 - Math.exp(-dt * 6));
     // A player who hasn't made a choice can still read both signs. The timer stops once the car is stationary.
     if (gate >= 0 && !this.pending) {
-      this.speed = Math.min(this.speed, Math.max(0, (GATES[gate] - this.d - 5) * 2));
+      this.speed = Math.min(this.speed, Math.max(0, (this.fitDistance - FIT.stop) * 2));
     }
     this.d = Math.min(LENGTH, this.d + this.speed * dt);
-    const aim = this.pending ? this.pending * 3.5 : this.target;
+    // Bank the five introductory bricks even when a new driver picks immediately.
+    const aim = this.pending
+      ? this.build && gate === 0 && this.d < 18
+        ? 0
+        : this.pending * 3.5
+      : this.target;
     const bounded = this.lane ? this.lane * clamp(aim * this.lane, 1.5, 5.75) : aim;
     let move = clamp((bounded - this.x) * 10, -13, 13);
     if (this.build?.course === 1 && !this.lane && gate < 0) {
@@ -259,6 +284,12 @@ export class RallyRun {
     this.x += move * dt;
     if (gate >= 0 && this.pending && this.d >= GATES[gate]) {
       this.lane = this.pending;
+      this.lastPerfect = this.perfectPending;
+      this.tuned = false;
+      if (this.lastPerfect) {
+        this.perfectCount++;
+        this.boost = 1.35;
+      }
       this.pending = null;
       this.target = this.lane * 3.5;
       this.x = this.lane * clamp(this.lane * this.x, 1.5, 5.75);

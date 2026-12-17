@@ -47,6 +47,12 @@ class Pieces {
     this.add(g, paint, at);
   }
 
+  // A turned shoulder catches the key light without a texture or extra draw call.
+  rim(paint: number, profile: [number, number][], segments = 22) {
+    const path = profile.map(([x, radius]) => new THREE.Vector2(radius, x));
+    this.add(new THREE.LatheGeometry(path, segments), paint, [0, 0, 0], [0, 0, -Math.PI / 2]);
+  }
+
   bake() {
     const merged = mergeGeometries(this.pieces);
     this.pieces.forEach((g) => g.dispose());
@@ -55,24 +61,33 @@ class Pieces {
   }
 }
 
-function buildShell(RED = 0xff1e36) {
+function buildShell(RED = parseInt(paints[0].slice(1), 16)) {
   const p = new Pieces();
+  const shade = new THREE.Color(RED).multiplyScalar(0.53).getHex();
   p.box(INK, [0, 0.39, 0], [1.29, 0.23, 3.02], 0.055);
-  p.box(CHERRY, [0, 0.65, 0], [1.34, 0.41, 3.02], 0.055);
+  p.box(shade, [0, 0.65, 0], [1.34, 0.41, 3.02], 0.055);
   p.box(RED, [0, 0.89, 0], [1.46, 0.25, 3.02], 0.06);
   p.box(INK, [0, 1.24, -0.13], [1.45, 0.46, 1.27], 0.045);
   p.box(RED, [0, 1.535, -0.13], [1.54, 0.16, 1.46], 0.058);
 
   for (const s of [-1, 1]) {
-    // Two sloped panes. A narrow light stripe stays visible even without an environment map.
+    // All four bands lie parallel to the glass, including the white reflection.
     const rake: XYZ = [-0.34 * s, 0, 0];
     const z = -0.13 + s * 0.715;
     p.box(INK, [0, 1.235, z], [1.47, 0.49, 0.09], 0.032, rake);
-    p.box(0x0385c7, [0, 1.235, z + s * 0.046], [1.28, 0.385, 0.024], 0, rake);
-    p.box(0x41cfff, [0, 1.31, z + s * 0.032], [1.28, 0.165, 0.02], 0, rake);
-    p.box(0xc0fbff, [-0.18, 1.354, z + s * 0.026], [0.8, 0.034, 0.018], 0, rake);
-    p.box(0x087cbc, [s * 0.729, 1.23, -0.13], [0.015, 0.35, 1.16]);
-    p.box(0x56dfff, [s * 0.74, 1.344, -0.13], [0.014, 0.093, 1.15]);
+    const pane = (color: number, x: number, offset: number, w: number, h: number, depth: number) => {
+      const y = 1.235 + offset * Math.cos(0.34) + depth * Math.sin(0.34);
+      const cz = z + s * (depth * Math.cos(0.34) - offset * Math.sin(0.34));
+      p.box(color, [x, y, cz], [w, h, 0.009], 0, rake);
+    };
+    pane(0x064683, 0, 0, 1.33, 0.39, 0.046);
+    pane(0x008ed8, 0, 0.048, 1.33, 0.292, 0.05);
+    pane(0x34d4ff, 0, 0.122, 1.33, 0.144, 0.054);
+    pane(0xc0fbff, -0.19, 0.137, 0.81, 0.033, 0.058);
+    pane(0xc0fbff, 0.297, 0.137, 0.076, 0.033, 0.058);
+    p.box(0x06519b, [s * 0.729, 1.23, -0.13], [0.015, 0.35, 1.16]);
+    p.box(0x03a9ea, [s * 0.738, 1.276, -0.13], [0.012, 0.247, 1.16]);
+    p.box(0x79f3ff, [s * 0.744, 1.36, -0.13], [0.014, 0.079, 1.15]);
     p.box(INK, [s * 0.748, 1.235, -0.005], [0.038, 0.425, 0.1]);
 
     // Door panels, side mirrors and raised fender plates.
@@ -80,7 +95,9 @@ function buildShell(RED = 0xff1e36) {
     p.box(IVORY, [s * 0.955, 0.728, 0], [0.024, 0.334, 0.44], 0, [-0.13, 0, 0]);
     p.box(INK, [s * 0.973, 0.828, 0], [0.016, 0.058, 0.194]);
     p.box(INK, [s * 0.973, 0.713, -s * 0.011], [0.016, 0.232, 0.065], 0, [-s * 0.51, 0, 0]);
-    p.box(INK, [s * 0.825, 0.427, 0], [0.41, 0.115, 0.87], 0.035);
+    p.box(INK, [s * 0.825, 0.376, 0], [0.41, 0.189, 0.94], 0.035);
+    p.box(GOLD, [s * 1.03, 0.41, 0], [0.021, 0.055, 0.82]);
+    p.box(SLATE, [s * 0.876, 0.26, 0], [0.34, 0.074, 0.76], 0.02);
     p.box(RED, [s * 0.892, 1.127, -0.533], [0.29, 0.15, 0.15], 0.055);
     p.box(CHROME, [s * 0.93, 1.128, -0.457], [0.175, 0.081, 0.02]);
     for (const end of [-1, 1]) {
@@ -96,10 +113,12 @@ function buildShell(RED = 0xff1e36) {
     p.disc(RED, [s * 0.43, 1.047, -1.275], 0.112, 0.085);
 
     p.box(INK, [s * 0.564, 1.104, 1.207], [0.125, 0.24, 0.26]);
-    p.box(CHERRY, [s * 0.907, 1.245, 1.297], [0.102, 0.214, 0.391], 0.031);
-    p.box(IVORY, [s * 0.145, 1.303, 1.283], [0.181, 0.012, 0.3]);
+    p.box(shade, [s * 0.942, 1.25, 1.297], [0.112, 0.263, 0.457], 0.031);
+    p.box(IVORY, [s * 0.145, 1.303, 1.283], [0.181, 0.012, 0.366]);
+    p.box(INK, [s * 0.693, 1.239, 1.496], [0.376, 0.09, 0.044]);
   }
-  p.box(RED, [0, 1.237, 1.283], [1.785, 0.12, 0.34], 0.034);
+  p.box(RED, [0, 1.237, 1.283], [1.85, 0.12, 0.416], 0.034);
+  p.box(0xff6533, [0, 1.24, 1.48], [0.905, 0.053, 0.047]);
 
   // Star inset on the studded roof.
   p.disc(GOLD, [0, 1.63, -0.13], 0.453, 0.022, 'y', 30);
@@ -112,48 +131,86 @@ function buildShell(RED = 0xff1e36) {
   // Recessed light clusters, bumper, skid plate and twin pipes.
   for (const side of [-1, 1]) {
     p.box(INK, [0, 0.737, side * 1.507], [1.403, 0.317, 0.067], 0.03);
-    p.box(SLATE, [0, 0.472, side * 1.518], [1.55, 0.184, 0.157], 0.046);
-    p.box(CHROME, [0, 0.422, side * 1.555], [0.73, 0.113, 0.137], 0.026);
+    p.box(SLATE, [0, 0.472, side * 1.518], [1.6, 0.2, 0.17], 0.046);
+    p.box(INK, [0, 0.343, side * 1.51], [1.37, 0.124, 0.189], 0.028);
+    p.box(CHROME, [0, 0.399, side * 1.555], [0.756, 0.146, 0.165], 0.026);
+    for (let j = -1; j <= 1; j++)
+      p.box(INK, [j * 0.185, 0.395, side * 1.642], [0.127, 0.058, 0.018]);
     p.box(GOLD, [0, 0.72, side * 1.544], [0.422, 0.168, 0.027]);
     for (let i = -2; i <= 2; i++) {
       p.box(INK, [i * 0.076, 0.72 + (i % 2 ? 0.035 : -0.035), side * 1.562], [0.076, 0.07, 0.014]);
     }
     for (const s of [-1, 1]) {
-      p.box(side > 0 ? 0xff203b : IVORY, [s * 0.463, 0.754, side * 1.55], [0.347, 0.163, 0.04], 0.016);
-      p.box(0xffac23, [s * 0.578, 0.754, side * 1.579], [0.094, 0.132, 0.023]);
+      p.box(side > 0 ? 0xff1037 : 0x62d4ff, [s * 0.467, 0.75, side * 1.55], [0.38, 0.203, 0.067], 0.025);
+      p.box(side > 0 ? 0xff865e : 0xf6ffff, [s * 0.42, 0.778, side * 1.585], [0.24, 0.098, 0.025]);
+      p.box(0xffa312, [s * 0.606, 0.743, side * 1.589], [0.078, 0.164, 0.021]);
+      if (side < 0) p.box(GOLD, [s * 0.574, 0.462, -1.607], [0.253, 0.043, 0.024]);
     }
-    p.disc(CHROME, [side * 0.549, 0.36, 1.521], 0.097, 0.209, 'z');
-    p.disc(INK, [side * 0.549, 0.36, 1.629], 0.066, 0.016, 'z');
+    p.disc(CHROME, [side * 0.549, 0.36, 1.565], 0.113, 0.237, 'z');
+    p.disc(INK, [side * 0.549, 0.36, 1.687], 0.082, 0.016, 'z');
   }
   return p.bake();
+}
+
+// One continuous V lug with sloped shoulders, visible from both chase and side views.
+function treadBlock() {
+  const vertices: number[] = [];
+  const quad = (a: XYZ, b: XYZ, c: XYZ, d: XYZ) => vertices.push(...a, ...b, ...c, ...a, ...c, ...d);
+  const rows = [-0.22, -0.163, 0, 0.163, 0.22].map((x) => {
+    const y = Math.abs(x) > 0.2 ? 0.422 : 0.463;
+    const z = Math.abs(x) * 0.35 - 0.04;
+    return [
+      [x, y, z - 0.057],
+      [x, y, z + 0.057],
+      [x, 0.343, z + 0.078],
+      [x, 0.343, z - 0.078],
+    ] as XYZ[];
+  });
+  for (let j = 0; j < rows.length - 1; j++) {
+    const a = rows[j],
+      b = rows[j + 1];
+    // The tyre wall closes the underside.
+    quad(a[0], a[1], b[1], b[0]);
+    quad(a[1], a[2], b[2], b[1]);
+    quad(a[3], a[0], b[0], b[3]);
+  }
+  const left = rows[0],
+    right = rows[rows.length - 1];
+  quad(left[3], left[2], left[1], left[0]);
+  quad(right[0], right[1], right[2], right[3]);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  g.computeVertexNormals();
+  return g;
 }
 
 // Local X is the axle. Shared wheels spin independently of the chassis.
 function buildWheel(big: boolean) {
   const p = new Pieces();
-  const tread = big ? 0x0465c6 : SLATE;
-  p.disc(big ? 0x153c82 : INK, [0, 0, 0], 0.424, 0.432, 'x', 24);
-  const steps = big ? 12 : 14;
-  for (let i = 0; i < steps; i++) {
-    const a = (TAU * i) / steps;
-    const c = Math.cos(a),
-      s = Math.sin(a);
-    p.box(tread, [0, c * 0.426, s * 0.426], [0.448, 0.071, 0.124], 0, [a, i % 2 ? 0.112 : -0.112, 0]);
-    if (big) p.box(BLUE, [0.15, c * 0.452, s * 0.452], [0.151, 0.023, 0.108], 0, [a, 0, 0]);
-  }
-  p.disc(big ? BLUE : INK, [0.201, 0, 0], 0.399, 0.066, 'x', 22);
-  p.disc(big ? ICE : IVORY, [0.239, 0, 0], 0.316, 0.026, 'x', 20);
-  p.disc(INK, [0.252, 0, 0], 0.257, 0.026, 'x');
+  const tread = treadBlock();
+  const steps = big ? 13 : 15;
+  p.rim(big ? 0x0c336a : INK, [
+    [-0.224, 0], [-0.224, 0.375], [-0.157, 0.426], [0.16, 0.426],
+    [0.218, 0.399], [0.232, 0.378], [0.232, 0.31], [0.214, 0.287], [0.214, 0],
+  ]);
+  for (let i = 0; i < steps; i++)
+    p.add(tread.clone(), big ? 0x096ac9 : 0x303954, [0, 0, 0], [(TAU * i) / steps, 0, 0]);
+  tread.dispose();
+  p.disc(SLATE, [-0.226, 0, 0], 0.244, 0.022, 'x');
+  p.rim(big ? BLUE : SLATE, [[0.23, 0.367], [0.245, 0.35], [0.245, 0.293], [0.21, 0.269]]);
+  p.rim(big ? ICE : IVORY, [[0.244, 0.318], [0.262, 0.307], [0.262, 0.272], [0.221, 0.252]]);
+  p.disc(INK, [0.221, 0, 0], 0.254, 0.026, 'x', 24);
   for (let i = 0; i < 5; i++) {
     const a = (TAU * i) / 5;
-    p.box(big ? BLUE : RED, [0.271, Math.cos(a) * 0.165, Math.sin(a) * 0.165], [0.046, 0.197, 0.094], 0, [
+    p.box(big ? BLUE : RED, [0.255, Math.cos(a) * 0.167, Math.sin(a) * 0.167], [0.051, 0.208, 0.092], 0, [
       a,
       0,
       0,
     ]);
   }
-  p.disc(GOLD, [0.286, 0, 0], 0.125, 0.07, 'x', 10);
-  p.disc(INK, [0.325, 0, 0], 0.057, 0.021, 'x', 6);
+  p.rim(GOLD, [[0.247, 0.137], [0.289, 0.137], [0.31, 0.117], [0.31, 0.059]], 12);
+  p.disc(INK, [0.314, 0, 0], 0.07, 0.022, 'x', 6);
+  p.disc(CHROME, [0.323, 0, 0], 0.038, 0.018, 'x', 6);
   return p.bake();
 }
 
@@ -190,24 +247,31 @@ function attachment(kind: 'wing' | 'float' | 'turbo' | 'magnet') {
       for (let i = 1; i <= 6; i++)
         p.disc(GOLD, [s * (0.38 + i * 0.32), 0.095 + 0.027 * i, (i - 4) * 0.08], 0.1, 0.12);
     } else if (kind === 'float') {
+      const x = s * 1.96;
+      p.box(SLATE, [s * 0.706, 0.681, 0], [0.193, 0.746, 0.38]);
       p.box(INK, [s * 1.32, 0.32, 0], [1.38, 0.22, 0.51], 0.045);
-      p.box(0x0774c8, [s * 1.78, 0.39, 0], [0.59, 0.64, 3.75], 0.24);
-      p.box(ICE, [s * 1.78, 0.63, 0], [0.57, 0.27, 3.63], 0.11);
-      for (const d of [-1, 1]) p.box(IVORY, [s * 1.78, 0.5, d * 1.09], [0.61, 0.64, 0.24], 0.065);
-      for (let j = -3; j <= 3; j++) p.disc(BLUE, [s * 1.78, 0.8, j * 0.29], 0.105, 0.084);
+      p.box(0x0774c8, [x, 0.39, 0], [0.59, 0.64, 3.75], 0.24);
+      p.box(ICE, [x, 0.63, 0], [0.57, 0.27, 3.63], 0.11);
+      for (const d of [-1, 1]) p.box(IVORY, [x, 0.5, d * 1.09], [0.61, 0.64, 0.24], 0.065);
+      for (let j = -3; j <= 3; j++) p.disc(BLUE, [x, 0.8, j * 0.29], 0.105, 0.084);
     } else if (kind === 'turbo') {
       p.disc(SLATE, [s * 0.52, 0.6, 1.55], 0.35, 0.83, 'z');
       p.disc(GOLD, [s * 0.52, 0.6, 1.95], 0.38, 0.26, 'z');
       p.disc(INK, [s * 0.52, 0.6, 2.09], 0.3, 0.04, 'z');
       p.disc(0xff6510, [s * 0.52, 0.6, 2.12], 0.24, 0.04, 'z');
       p.disc(LEMON, [s * 0.52, 0.6, 2.15], 0.17, 0.04, 'z');
+      p.disc(IVORY, [s * 0.52, 0.6, 2.18], 0.105, 0.04, 'z');
+      for (const dir of [-1, 1]) {
+        p.box(INK, [s * 0.52 + dir * 0.369, 0.6, 1.977], [0.052, 0.116, 0.22]);
+        p.box(INK, [s * 0.52, 0.6 + dir * 0.369, 1.977], [0.116, 0.052, 0.22]);
+      }
     } else {
       p.box(0xa12afb, [s * 0.49, 1.5, 1.43], [0.36, 0.87, 0.33], 0.055);
       p.box(IVORY, [s * 0.49, 2, 1.43], [0.37, 0.27, 0.34], 0.04);
       p.disc(ICE, [s * 0.49, 2.16, 1.43], 0.12, 0.08);
     }
   }
-  if (kind === 'magnet') p.box(0x7018d1, [0, 1.19, 1.43], [1.33, 0.34, 0.33], 0.06);
+  if (kind === 'magnet') p.box(0x7018d1, [0, 1.19, 1.43], [1.35, 0.34, 0.37], 0.06);
   return p.bake();
 }
 function roof(design: string) {
@@ -217,7 +281,9 @@ function roof(design: string) {
       z = (Math.floor(i / 5) - 1) * 0.355 - 0.13;
     for (let k = 0; k < Number(design[i + 1]); k++) {
       const paint = [Number('0x' + paints[+design[0]].slice(1)), IVORY, GOLD][k];
-      p.box(paint, [x, 1.77 + k * 0.212, z], [0.29, 0.211, 0.35], 0.024);
+      // Seat the bottom row on the roof even when no stud is directly underneath.
+      const foot = k === 0 ? 0.025 : 0;
+      p.box(paint, [x, 1.77 + k * 0.212 - foot, z], [0.29, 0.211 + 2 * foot, 0.35], 0.024);
       p.disc(paint, [x, 1.89 + k * 0.212, z], 0.09, 0.08);
     }
   }
@@ -228,13 +294,13 @@ export class RallyCar {
   readonly root = new THREE.Group();
   private readonly plastic = new THREE.MeshPhongMaterial({
     vertexColors: true,
-    shininess: 42,
-    specular: 0x3b4352,
+    shininess: 56,
+    specular: 0x485161,
   });
   private readonly rubber = new THREE.MeshPhongMaterial({
     vertexColors: true,
-    shininess: 22,
-    specular: 0x202839,
+    shininess: 29,
+    specular: 0x2e384c,
   });
   private readonly shell = new THREE.Mesh(buildShell(), this.plastic);
   private readonly springs = new THREE.Mesh(buildSprings(), this.plastic);
@@ -252,6 +318,11 @@ export class RallyCar {
   private wheelCount = 4;
   private snapTime = 1;
   private route = '';
+
+  // The jets share the transform of the part they emerge from, including suspension travel.
+  get exhaustMount() {
+    return this.turbo.visible ? this.turbo : this.shell;
+  }
 
   configure(value: string) {
     if (this.design === value) return;
@@ -286,13 +357,19 @@ export class RallyCar {
   private extension = 0;
   private fromExtension = 0;
   private wasAirborne = false;
-  private impact = 0;
+  private landingAge = 1;
+  private previousSpeed = 0;
+  private pitch = 0;
+  private roll = 0;
+  private span = 0.76;
 
   constructor() {
     const p = new Pieces();
     for (const z of [-AXLE, AXLE]) {
       p.disc(SLATE, [0, 0.071, z], 0.072, 1.952, 'x');
+      p.disc(INK, [0, 0.071, z], 0.147, 0.334, 'x');
       for (const s of [-1, 1]) {
+        p.box(SLATE, [s * 0.33, 0.34, z], [0.115, 0.691, 0.162], 0, [0, 0, -s * 0.59]);
         p.disc(INK, [s * 0.561, 0.474, z], 0.137, 0.817);
         p.disc(CHROME, [s * 0.561, 0.835, z], 0.083, 0.472);
         for (const h of [0.281, 0.534]) p.disc(GOLD, [s * 0.561, h, z], 0.168, 0.128);
@@ -300,8 +377,9 @@ export class RallyCar {
     }
     this.suspension = new THREE.Mesh(p.bake(), this.plastic);
     this.wheels.forEach((w) => (w.rotation.order = 'YXZ'));
-    this.shell.add(this.custom, this.turbo, this.magnet);
-    this.root.add(this.shell, this.wing, this.floats, this.suspension, this.springs, ...this.wheels);
+    this.wing.position.y = 1.44;
+    this.shell.add(this.custom, this.turbo, this.magnet, this.wing);
+    this.root.add(this.shell, this.floats, this.suspension, this.springs, ...this.wheels);
     this.wing.visible = this.floats.visible = this.turbo.visible = this.magnet.visible = false;
     this.update(0, 0, 0, 0, 0);
   }
@@ -310,7 +388,9 @@ export class RallyCar {
     this.part = part;
     this.elapsed = 0;
     if (!part) {
-      this.lift = this.extension = this.impact = 0;
+      this.lift = this.extension = this.roll = this.pitch = this.previousSpeed = 0;
+      this.landingAge = 1;
+      this.span = 0.76;
       this.wasAirborne = false;
     }
     this.fromLift = this.lift;
@@ -326,8 +406,8 @@ export class RallyCar {
     this.snapTime += dt;
     const pop = 1 - Math.exp(-this.snapTime * 9) * Math.cos(this.snapTime * 21);
     const attach = this.route.length === 2 ? Math.max(0.01, pop) : 1;
-    this.wing.scale.set((air > 0 ? 1 : 0.76) * attach, attach, attach);
-    this.wing.position.y = 1.44 + this.lift;
+    this.span = THREE.MathUtils.damp(this.span, air > 0 ? 1 : 0.76, 12, dt);
+    this.wing.scale.set(this.span * attach, attach, attach);
     this.floats.scale.setScalar(attach);
     this.floats.position.y = 0.1 + 0.062 * Math.sin(time * 7);
     this.magnet.scale.setScalar(Math.max(0.01, pop));
@@ -338,16 +418,24 @@ export class RallyCar {
     const snap = t === 1 ? 1 : 1 - Math.exp(-6 * t) * Math.cos(9 * t);
     this.lift = THREE.MathUtils.lerp(this.fromLift, spring ? 0.68 : wide ? 0.56 : 0, snap);
     this.extension = THREE.MathUtils.lerp(this.fromExtension, wide ? 1 : 0, snap);
-    if (this.wasAirborne && air < 0.01) this.impact = spring ? 0.23 : 0.1;
+    // A landing first loads the tyres, then rebounds once through the dampers.
+    if (this.wasAirborne && air < 0.01) this.landingAge = 0;
+    else this.landingAge += dt;
     this.wasAirborne = air >= 0.01;
-    this.impact *= Math.exp(-dt * 10);
+    const shock = Math.exp(-this.landingAge * 8) * Math.sin(this.landingAge * 20);
+    const squash = Math.max(0, shock) * (wide ? 0.12 : 0.089);
+    const accel = dt > 0 ? (speed - this.previousSpeed) / dt : 0;
+    this.previousSpeed = speed;
+    const load = THREE.MathUtils.clamp(accel * 0.003, -0.067, 0.067);
+    this.pitch = THREE.MathUtils.damp(this.pitch, load, 11, dt);
+    this.roll = THREE.MathUtils.damp(this.roll, steer * (wide ? 0.078 : 0.115), 14, dt);
     const wobble = missing ? 0.06 + 0.026 * Math.sin(time * 12) : 0;
-    const compress = this.impact - 0.012 * Math.sin(time * 9);
+    const compress = shock * (spring ? 0.32 : 0.186) - 0.012 * Math.sin(time * 9);
     this.shell.position.y = this.lift - compress + (this.wheelCount === 1 ? 0.35 : 0);
-    this.shell.rotation.z = 0.072 * steer - wobble;
-    this.shell.rotation.x = 0.61 * wobble;
+    this.shell.rotation.z = this.roll - wobble;
+    this.shell.rotation.x = 0.61 * wobble + this.pitch - 0.064 * shock;
 
-    const tireScale = 1 + 0.52 * this.extension;
+    const tireScale = (1 + 0.52 * this.extension) * (1 - squash);
     const center = RADIUS * tireScale;
     const width = 0.907 + 0.216 * this.extension;
     this.suspension.position.y = center - 0.04;
@@ -360,11 +448,11 @@ export class RallyCar {
       const side = i % 2 ? 1 : -1,
         front = i < 2;
       wheel.visible = i < this.wheelCount;
-      const scale = this.wheelCount === 1 ? 1.66 : tireScale;
+      const scale = this.wheelCount === 1 ? 1.66 * (1 - squash) : tireScale;
       const radius = RADIUS * scale;
       if (this.wheelCount === 1) wheel.position.set(0, radius, 1.15);
       else wheel.position.set(side * width, radius, front ? -AXLE : AXLE);
-      wheel.scale.set(side * scale * (1 + 0.16 * this.extension), scale, scale);
+      wheel.scale.set(side * scale * (1 + 0.16 * this.extension + 1.65 * squash), scale, scale);
       wheel.rotation.y = front ? -0.32 * steer : 0;
       wheel.rotation.x = (wheel.rotation.x - (speed * dt) / radius) % TAU;
     }

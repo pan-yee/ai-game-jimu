@@ -9,7 +9,7 @@ import {
   stack,
   STOCK,
 } from '../rally/Workshop';
-import { GATES, LENGTH, Part, RallyRun, Side, lanePart } from '../rally/RallyRun';
+import { FIT, fitFraction, GATES, LENGTH, Part, RallyRun, Side, lanePart } from '../rally/RallyRun';
 import { RallyRecords, RallyResult } from '../rally/RallyRecords';
 import { routes, routeText, nextRoute } from '../rally/RallyBook';
 import { RallyPaint, ink, aqua, sun, cream } from './RallyPaint';
@@ -277,10 +277,22 @@ export class RallyHud extends RallyPaint {
     if (gate >= 0) {
       const spread = compact ? width * 0.253 : Math.min(width * 0.5 - 84 * u, 236 * u);
       const promptY = bottom - (compact ? 83 : 18) * u;
-      this.rect(mid, promptY, 168 * u, 25 * u, ink);
+      if (r.build && !r.pending) {
+        const bar = 148 * u;
+        const left = mid - bar / 2;
+        const at = (d: number) => left + fitFraction(d) * bar;
+        const y = promptY - 19 * u;
+        this.rect(mid, y, bar + 5 * u, 12 * u, ink);
+        this.rect(mid, y, bar, 7 * u, '#55709b');
+        this.rect((at(FIT.begin) + at(FIT.end)) / 2, y, at(FIT.end) - at(FIT.begin), 7 * u, sun);
+        this.rect(at(r.fitDistance), y, 5 * u, 14 * u, '#fff');
+      }
+      this.rect(mid, promptY, 168 * u, 25 * u, r.inWindow && !r.pending ? '#007959' : ink);
       this.text(
-        (r.build ? ['底盘', '海空套件', '冲刺套件'][gate] : captions[gate]) +
-          ' · 选择零件  ' +
+        (r.perfectPending ? '完美拼装 · 加速' :
+         r.build && !r.pending && r.fitDistance >= FIT.end
+            ? (r.inWindow ? '现在选择零件加速' : '金区选择零件加速')
+            : (r.build ? ['底盘', '海空套件', '冲刺套件'][gate] : captions[gate]) + ' · 选择零件') + '  ' +
           (gate + 1) +
           ' / 3',
         mid,

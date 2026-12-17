@@ -243,7 +243,8 @@ test('mini garage, course selection, local stats and warm challenge resume keep 
   tap(/^皇冠$/);
   tap(/^保存并装车$/);
   tap(/选图/);
-  tap(/熔岩峡谷/);
+  // The daily challenge heading can start with the same course name.
+  tap(/^熔岩峡谷\s+高速连续变道$/);
   const personal = () => JSON.parse(saved.get('block_squad_workshop_v2')).build;
   assert.equal(personal().course, 2);
   assert.equal(personal().design, '0011101232101110');
