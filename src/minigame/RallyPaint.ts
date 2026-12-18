@@ -4,8 +4,8 @@ export const ink = '#10274c',
   aqua = '#46ddff',
   cream = '#fff9df';
 type Icon =
-  'flag' | 'trophy' | 'settings' | 'arrow' | 'back' | 'brick' | 'spring' | 'wide' | 'heart' | 'pause' | 'check';
-type Button = { x: number; y: number; w: number; h: number; tap: () => void };
+  'flag' | 'trophy' | 'settings' | 'arrow' | 'back' | 'center' | 'brick' | 'spring' | 'wide' | 'heart' | 'pause' | 'check';
+type Button = { x: number; y: number; w: number; h: number; tap: (id?: number) => void };
 type Paint = string | CanvasGradient;
 
 export class RallyPaint {
@@ -13,12 +13,12 @@ export class RallyPaint {
   buttons: Button[] = [];
   constructor(readonly c: CanvasRenderingContext2D) {}
 
-  hit(x: number, y: number, w: number, h: number, tap: () => void) {
+  hit(x: number, y: number, w: number, h: number, tap: Button['tap']) {
     this.buttons.push({ x, y, w, h, tap });
   }
-  tap(x: number, y: number) {
+  tap(x: number, y: number, id?: number) {
     const btn = this.buttons.find((b) => Math.abs(x - b.x) <= b.w / 2 && Math.abs(y - b.y) <= b.h / 2);
-    if (btn) btn.tap();
+    if (btn) btn.tap(id);
     return !!btn;
   }
 
@@ -136,6 +136,12 @@ export class RallyPaint {
       c.stroke();
     };
     switch (name) {
+      case 'center':
+        c.lineWidth = 3;
+        line(-10, -6, -5, 0, -10, 6);
+        line(10, -6, 5, 0, 10, 6);
+        line(0, -9, 0, 9);
+        break;
       case 'back':
       case 'arrow':
         if (name === 'back') c.rotate(Math.PI);

@@ -44,13 +44,27 @@ export interface TrackItem {
 // Distances also drive the scenery, so changing a split never desynchronises its pickups.
 export const CASTLE = 359;
 export const FENCES = [68, 87];
+const LANE = 4;
+const EDGE = 5.85;
+const INNER = 1.5;
+const ROW_MARGIN = 1.1;
+const BARRIER_RADIUS = 1.95;
+const EXIT = 47;
 const openings = [
   [0, 1, 0, -1, 0, 1],
   [1, 0, -1, 0, 1, -1],
   [-1, 1, 1, -1, -1, 1],
 ];
 export function gateLane(course: number, stage: number, row: number) {
-  return openings[course][stage * 2 + row] * 4;
+  return openings[course][stage * 2 + row] * LANE;
+}
+// Assign a complete row to one lane, including the seam between two red blocks.
+// The green opening owns the narrow border outside the two barrier hitboxes.
+function crossedLane(x: number, open: number): number {
+  return Math.abs(x - open) <= LANE - BARRIER_RADIUS ? open : LANE * nearestLane(x);
+}
+function nearestLane(x: number): Side | 0 {
+  return x < -LANE / 2 ? -1 : x > LANE / 2 ? 1 : 0;
 }
 export function flight(d: number, stage: number, modern: boolean) {
   const height = jumpHeight(d);
@@ -77,7 +91,7 @@ export function courseItems(build: Build | null = { course: 0, design: STOCK }):
     if (build) {
       FENCES.forEach((offset, row) => {
         const open = gateLane(build.course, i, row);
-        for (const x of [-4, 0, 4]) place(gate + offset, x, x === open ? 'boost' : 'barrier');
+        for (const x of [-LANE, 0, LANE]) place(gate + offset, x, x === open ? 'boost' : 'barrier');
         for (let j = 1; j <= 3; j++) place(gate + offset - j * 3, open);
       });
       if (i === 2) for (let j = 0; j < 4; j++) place(gate + 91 + j * 2.4, gateLane(build.course, i, 1));
@@ -102,7 +116,14 @@ export class RallyRun {
   smashed = 0;
   smashAge = 0;
   private glide = 0;
+  private exitTarget: number | null = null;
   private nextFence = 0;
+  get queuedLane(): Side | 0 | null {
+    return this.exitTarget === null ? null : nearestLane(this.exitTarget);
+  }
+  get innerLine(): boolean {
+    return !!this.build && !!this.lane && this.exitTarget === null && this.target * this.lane === INNER;
+  }
   get wheels() {
     return [4, 3, 1, 0][this.hits];
   }
@@ -250,11 +271,20 @@ export class RallyRun {
   tapLane(side: Side | 0) {
     if (this.waitingGate >= 0) {
       if (side) this.choose(side);
-    } else this.steer(side * (this.build ? 4 : 3.5));
+    } else this.steer(side * (this.build ? LANE : 3.5));
   }
   steer(x: number) {
-    if (this.waitingGate >= 0 && Math.abs(x) >= 1.1) this.choose(x < 0 ? -1 : 1);
-    else this.target = clamp(x, -5.85, 5.85);
+    if (this.waitingGate >= 0 && Math.abs(x) >= 1.1) {
+      this.choose(x < 0 ? -1 : 1);
+      return;
+    }
+    const target = clamp(x, -EDGE, EDGE);
+    if (this.build && this.lane) {
+      // Before the first arrow, inward steering hugs the divider. Only a new
+      // command issued while the arrow is visible can carry across the split.
+      if (this.targetLane !== null) this.exitTarget = target;
+      else this.target = this.lane * clamp(target * this.lane, INNER, 5.75);
+    } else this.target = target;
   }
   // Substeps keep input response, landing and swept pickup tests stable on slower phones.
   advance(seconds: number) {
@@ -301,14 +331,23 @@ export class RallyRun {
         ? 0
         : this.pending * 3.5
       : this.target;
-    const bounded = this.lane ? this.lane * clamp(aim * this.lane, 1.5, 5.75) : aim;
-    let move = clamp((bounded - this.x) * 10, -13, 13);
+    const bounded = this.lane ? this.lane * clamp(aim * this.lane, INNER, 5.75) : aim;
+    const delta = bounded - this.x;
+    // Give long cross-lane moves an initial push. Ease back to normal steering
+    // before lining up with the opening, retaining the ice drift.
+    const extra = this.build && !this.lane && gate < 0 ? clamp((Math.abs(delta) - 3) / 1.5, 0, 1) : 0;
+    const limit = 13 + 7 * extra;
+    let move = clamp(delta * 10, -limit, limit);
     if (this.build?.course === 1 && !this.lane && gate < 0) {
       this.glide += (move - this.glide) * (1 - Math.exp(-dt * (this.route[0] === 'W' ? 14 : 7)));
       move = this.glide;
     } else this.glide = 0;
-    this.yaw += (move / 13 - this.yaw) * (1 - Math.exp(-dt * 10));
     this.x += move * dt;
+    if (Math.abs(this.x) > EDGE) {
+      this.x = clamp(this.x, -EDGE, EDGE);
+      this.glide = move = 0;
+    }
+    this.yaw += (clamp(move / 13, -1, 1) - this.yaw) * (1 - Math.exp(-dt * 10));
     if (gate >= 0 && this.pending && this.d >= GATES[gate]) {
       this.lane = this.pending;
       this.lastPerfect = this.perfectPending;
@@ -319,7 +358,7 @@ export class RallyRun {
       }
       this.pending = null;
       this.target = this.lane * 3.5;
-      this.x = this.lane * clamp(this.lane * this.x, 1.5, 5.75);
+      this.x = this.lane * clamp(this.lane * this.x, INNER, 5.75);
       this.part = lanePart(gate, this.lane);
       this.route += this.part === 'spring' ? 'S' : 'W';
       this.notify(this.part);
@@ -338,18 +377,24 @@ export class RallyRun {
         this.boost = 1.1;
         this.notify('trickLand');
       }
-      if (at(this.build ? 47 : BRIDGE.merge)) {
+      if (at(this.build ? EXIT : BRIDGE.merge)) {
         this.lane = null;
         if (!this.build) this.target = this.x;
+        else if (this.exitTarget !== null) {
+          this.target = this.exitTarget;
+          this.exitTarget = null;
+        }
       }
     }
     if (this.smashed) this.smashAge += dt;
+    let crossed: number | null = null;
     if (this.build) {
-      if (
-        this.nextFence < 6 &&
-        this.d >= GATES[Math.floor(this.nextFence / 2)] + FENCES[this.nextFence % 2] - 1.1
-      )
+      const stage = Math.floor(this.nextFence / 2),
+        row = this.nextFence % 2;
+      if (this.nextFence < 6 && this.d + ROW_MARGIN >= GATES[stage] + FENCES[row]) {
+        crossed = crossedLane(this.x, gateLane(this.build.course, stage, row));
         this.nextFence++;
+      }
       if (!this.smashed && this.d >= CASTLE - 1.55) {
         this.smashed = this.power;
         this.bank += this.smashed * 150;
@@ -359,22 +404,23 @@ export class RallyRun {
     // A single ordered cursor means a brick cannot be scored twice.
     while (this.nextItem < this.items.length) {
       const item = this.items[this.nextItem];
-      const margin = item.kind === 'brick' ? 0.35 : 1.1;
+      const margin = item.kind === 'brick' ? 0.35 : ROW_MARGIN;
       if (item.d > this.d + margin) break;
       this.nextItem++;
-      const radius =
-        item.kind === 'barrier'
-          ? 1.95
-          : item.kind === 'boost'
-            ? 2
-            : this.magnet
-              ? 3.7
-              : this.build && this.route[0] === 'W'
-                ? 1.85
-                : this.onSand
-                  ? 1.65
-                  : 1.4;
-      if (Math.abs(this.x - item.x) > radius || Math.abs(this.air - item.y) > 1) {
+      const radius = this.magnet
+        ? 3.7
+        : this.build && this.route[0] === 'W'
+          ? 1.85
+          : this.onSand
+            ? 1.65
+            : 1.4;
+      const missed =
+        item.kind === 'brick'
+          ? Math.abs(this.x - item.x) > radius
+          : this.build
+            ? item.x !== crossed
+            : Math.abs(this.x - item.x) > (item.kind === 'barrier' ? BARRIER_RADIUS : 2);
+      if (missed || Math.abs(this.air - item.y) > 1) {
         if (item.kind === 'brick' && (!this.lane || item.x * this.lane > 0)) this.streak = 0;
         continue;
       }

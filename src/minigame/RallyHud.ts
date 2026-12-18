@@ -11,6 +11,7 @@ import {
 } from '../rally/Workshop';
 import { FIT, fitFraction, GATES, LENGTH, Part, RallyRun, Side, lanePart, TRICK } from '../rally/RallyRun';
 import { RallyRecords, RallyResult } from '../rally/RallyRecords';
+import type { Lane, Pad } from '../rally/RaceTouch';
 import { routes, routeText, nextRoute } from '../rally/RallyBook';
 import { RallyPaint, ink, aqua, sun, cream } from './RallyPaint';
 
@@ -39,7 +40,7 @@ export type Actions = {
   pause: () => void;
   resume: () => void;
   home: () => void;
-  steer: (side: Side) => void;
+  steer: (side: Lane, id: number, x: number, pad?: Pad) => void;
   share: () => void;
   loadCode: () => void;
   clearCode: () => void;
@@ -202,7 +203,7 @@ export class RallyHud extends RallyPaint {
     }
   }
 
-  race(r: RallyRun, notice: string, noticeAge: number, pulse: number) {
+  race(r: RallyRun, notice: string, noticeAge: number, pulse: number, held: Lane | null) {
     const { left, top, bottom, right, toolsRight } = this.view;
     const u = this.u,
       mid = (left + right) / 2,
@@ -314,55 +315,78 @@ export class RallyHud extends RallyPaint {
         if (active) this.icon('check', x + w / 2 - 14 * u, y - 12 * u, 14 * u, ink);
         this.hit(x, y, w, 58 * u, () => r.choose(side));
       }
-    } else {
-      const by = bottom - 25 * u;
-      for (const side of [-1, 1] as const) {
-        const x = side < 0 ? left + 29 * u : right - 29 * u;
-        this.badge(x, by, 58 * u, 48 * u);
-        this.icon(side < 0 ? 'back' : 'arrow', x, by, 31 * u);
-        this.hit(x, by, 62 * u, 54 * u, () => this.action.steer(side));
+    } else this.drivingControls(r, held);
+  }
+
+  private drivingControls(r: RallyRun, held: Lane | null) {
+    const { left, right, bottom } = this.view;
+    const u = this.u, mid = (left + right) / 2, width = right - left;
+    // Wide screens have a centre-lane key beside each thumb. Leave the middle
+    // clear for stunts. On narrow screens the stunt has its own row instead.
+    const paired = !!r.build && width >= 524 * u;
+    const y = bottom - (paired ? 46 : 38) * u;
+    const touchH = (paired ? 98 : 82) * u;
+    const outer = paired
+      ? Math.min(144 * u, width / 2 - 168 * u)
+      : Math.min(128 * u, (width - (r.build ? 103 : 154) * u) / 2);
+    const pad = r.build ? { leftEnd: left + outer, rightStart: right - outer } : undefined;
+    const queued = r.queuedLane;
+    const selected = queued ?? (r.innerLine ? null : Math.round(r.target / 4));
+    const target = r.targetLane;
+    const key = (side: Lane, x: number, span: number) => {
+      const pressed = held === side;
+      const tint = pressed ? ink : '#fff';
+      const w = Math.min(span - 10 * u, 104 * u);
+      const h = (side === 0 && paired ? 55 : paired ? 65 : 58) * u;
+      const cy = y + (pressed ? 3 * u : 0);
+      if (side * 4 === target)
+        this.rect(x, cy, w + 9 * u, h + 11 * u, '#3affa7', 18);
+      this.face(x, cy, w, h, pressed ? 'blue' : 'dark', pressed);
+      if (r.build && side === selected)
+        this.rect(x, cy + h / 2 - 6 * u, w * 0.46, 4 * u, queued === side ? '#3affa7' : aqua);
+      if (side === 0) {
+        if (paired) this.icon('center', x, cy - 11 * u, 20 * u, tint);
+        else this.text(queued === 0 ? '已预选' : '绿门 ' + r.boosts + '/6', x, cy + 11 * u, 11, pressed ? ink : aqua);
+        this.text('中路', x, cy + (paired ? 9 : -8) * u, paired ? 14 : 17, tint);
+      } else {
+        const name = side < 0 ? '左' : '右';
+        this.icon(side < 0 ? 'back' : 'arrow', x + side * 19 * u, cy - u, 29 * u, tint);
+        this.text(name + '转', x - side * 16 * u, cy - u, 16, tint);
       }
-      if (r.canTrick || r.trickArmed) {
-        const armed = r.trickArmed;
-        const width = 172 * u;
-        const fraction = armed ? r.trickProgress : (TRICK.close - r.offset) / (TRICK.close - TRICK.open);
-        const label = armed
-          ? (fraction ? r.trickName + '中' : '准备' + r.trickName)
-          : '点按' + r.trickName + ' +' + TRICK.points;
-        this.face(mid, by, width, 48 * u, armed ? 'blue' : 'gold');
-        this.text(label, mid, by - 6 * u, 16, ink, 0, width - 14 * u);
-        this.rect(mid, by + 9 * u, 138 * u, 6 * u, ink);
-        this.rect(mid - (1 - fraction) * 67 * u, by + 9 * u, fraction * 134 * u, 3 * u, '#fff');
-        // Consume repeat taps here so they never become a steering command.
-        this.hit(mid, by, width, 52 * u, () => r.trick());
-        return;
-      }
-      this.badge(mid, by, 144 * u, 43 * u, '#fffef4', ink, 12);
-      if (r.part && !r.build) this.icon(r.part, mid - 51 * u, by - 8 * u, 16 * u, ink);
-      this.text(
-        r.build && r.part
+      // Extend only towards the outside bezel. Neighbouring keys never overlap.
+      const bleed = side ? 10 * u : 0;
+      this.hit(x + side * bleed / 2, y, span + bleed, touchH, (id) => this.action.steer(side, id ?? -1, x, pad));
+    };
+    for (const side of [-1, 1] as const) {
+      const edge = side < 0 ? left : right;
+      key(side, edge - side * outer / 2, outer);
+      if (paired) key(0, edge - side * (outer + 36 * u), 72 * u);
+    }
+    if (r.build && !paired) key(0, mid, width - outer * 2);
+    if (r.canTrick || r.trickArmed) {
+      const by = paired ? y : y - 74 * u;
+      const armed = r.trickArmed;
+      const fraction = armed ? r.trickProgress : (TRICK.close - r.offset) / (TRICK.close - TRICK.open);
+      const label = armed
+        ? (fraction ? r.trickName + '中' : '准备' + r.trickName)
+        : '点按' + r.trickName + ' +' + TRICK.points;
+      this.face(mid, by, 172 * u, 48 * u, armed ? 'blue' : 'gold');
+      this.text(label, mid, by - 6 * u, 16, ink, 0, 158 * u);
+      this.rect(mid, by + 9 * u, 138 * u, 6 * u, ink);
+      this.rect(mid - (1 - fraction) * 67 * u, by + 9 * u, fraction * 134 * u, 3 * u, '#fff');
+      this.hit(mid, by, 172 * u, 52 * u, () => r.trick());
+    } else if (paired || !r.build) {
+      this.badge(mid, y, 144 * u, 43 * u, '#fffef4', ink, 12);
+      const title = !r.part
+        ? r.build ? '点按或滑过方向键' : '向左右拖动'
+        : r.build
           ? [...r.route].map((v, i) => moduleAt(i, v).name).join('·')
-          : r.part
-            ? partName(r.part) + ' · ' + captions[r.route.length - 1]
-            : '向左右拖动',
-        mid + (r.part && !r.build ? 9 * u : 0),
-        by - 8 * u,
-        12,
-        ink,
-      );
-      this.text(
-        !r.part
-          ? '按住方向键也可转向'
-          : r.build
-            ? '点左 / 中 / 右 · 绿门 ' + r.boosts + '/6'
-            : r.lane
-              ? '沿路线收集金砖'
-              : '避路障 · 过绿带加速',
-        mid,
-        by + 9 * u,
-        10,
-        ink,
-      );
+          : partName(r.part) + ' · ' + captions[r.route.length - 1];
+      const hint = r.build
+        ? (queued === null ? '点按换道' : '已预选' + ['左路','中路','右路'][queued + 1]) + ' · 绿门 ' + r.boosts + '/6'
+        : r.lane ? '沿路线收集金砖' : '按住方向键转向';
+      this.text(title, mid, y - 8 * u, 12, ink, 0, 134 * u);
+      this.text(hint, mid, y + 9 * u, 10, ink);
     }
   }
 
@@ -385,7 +409,10 @@ export class RallyHud extends RallyPaint {
     const { mx, my, sw, u } = this.sheet(age, 264, 404);
     this.checkers(mx - 78 * u, my - 97 * u, 20 * u);
     this.text('休息一下', mx + 14 * u, my - 98 * u, 28, ink);
-    this.text('左右拖动转向，撞上三次路障就会散架。', mx, my - 60 * u, 14, '#466181', 0, sw - 28 * u);
+    this.text(
+      hasTricks ? '点左、中、右换道，也能拖动转向。' : '左右拖动转向，撞上三次路障就会散架。',
+      mx, my - 60 * u, 14, '#466181', 0, sw - 28 * u,
+    );
     this.text(
       hasTricks ? '连收 5 块金砖 +50，点金色特技键 +' + TRICK.points + '。' : '连续收集 5 块金砖加 50 分。',
       mx, my - 37 * u, 14, '#466181', 0, sw - 28 * u,

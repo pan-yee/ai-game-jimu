@@ -1,6 +1,7 @@
 import { Workshop, equipment } from '../rally/Workshop';
 import { challengeHash, parseChallenge, RallyRecords, RallyResult } from '../rally/RallyRecords';
-import { RallyRun, RunEvent, Side, Part, TRICK } from '../rally/RallyRun';
+import { RallyRun, RunEvent, Part, TRICK } from '../rally/RallyRun';
+import { RaceTouch } from '../rally/RaceTouch';
 import { RallyHud } from './RallyHud';
 import { audioManager as sound } from '../audio/AudioManager';
 import { SaveManager, saveManager } from '../systems/SaveManager';
@@ -38,7 +39,7 @@ interface Host {
   onTouchStart(fn: (event: TouchEvent) => void): void;
   onTouchMove(fn: (event: TouchEvent) => void): void;
   onTouchEnd(fn: (event?: TouchEvent) => void): void;
-  onTouchCancel?(fn: () => void): void;
+  onTouchCancel?(fn: (event?: TouchEvent) => void): void;
   onHide?(fn: () => void): void;
   onShow?(fn: (e?: { query?: { rally?: string } }) => void): void;
   createInnerAudioContext?(): { src: string; loop: boolean; volume: number; play(): void; pause(): void };
@@ -141,8 +142,9 @@ export function startMiniRally(pm: Platform) {
     scheduled = false,
     last: number | undefined;
   let frameGeneration = 0;
-  let drag: { x: number; last: number; origin: number; id?: number; moved: boolean } | undefined;
-  let steering: Side | 0 = 0;
+  let turn: { x: number; last: number; id: number; moved: boolean } | undefined;
+  const drive = new RaceTouch();
+  const fingers = new Set<number>();
   let newBest = false,
     previous: RallyResult | null = null;
   let clock = 0,
@@ -196,10 +198,8 @@ export function startMiniRally(pm: Platform) {
     start,
     pause,
     home,
-    steer(side) {
-      steering = side;
-      if (run.build) run.tapLane(side);
-      else run.steer(run.x + side * 2.2);
+    steer(side, id, x, pad) {
+      drive.begin(run, id, x, side, pad);
     },
     resume: () => change('race'),
     campaign() {
@@ -564,7 +564,7 @@ export function startMiniRally(pm: Platform) {
         break;
       case 'ending':
       case 'race':
-        hud.race(run, clock < noticeUntil ? notice : '', clock - noticeAt, pickup / 0.22);
+        hud.race(run, clock < noticeUntil ? notice : '', clock - noticeAt, pickup / 0.22, drive.held(run));
         break;
       case 'result':
         hud.result(age, run, previous, newBest, challenge);
@@ -602,7 +602,8 @@ export function startMiniRally(pm: Platform) {
     age += dt;
     clock += dt;
     if (state === 'race') {
-      if (steering && !run.build) run.steer(run.x + steering * 2.2);
+      const held = drive.held(run);
+      if (held && !run.build) run.steer(run.x + held * 2.2);
       pickup = Math.max(0, pickup - dt);
       run.advance(dt);
       if (run.over) change('ending');
@@ -639,61 +640,62 @@ export function startMiniRally(pm: Platform) {
   const sx = (p: Point) => p.clientX ?? p.pageX ?? p.x ?? -1;
   const sy = (p: Point) => p.clientY ?? p.pageY ?? p.y ?? -1;
   api.onTouchStart((e) => {
-    const p = e.changedTouches?.[0] ?? e.touches?.[0];
-    if (!visible || !p) return;
+    if (!visible) return;
     unlock();
-    const x = sx(p),
-      y = sy(p);
-    if (hud.tap(x, y)) {
-      fx(() => sound.playUiClick());
-      schedule();
-      return;
+    const screen = state;
+    const points = e.changedTouches?.length ? e.changedTouches : e.touches ?? [];
+    for (const p of points) {
+      // Some hosts only send the complete list. Do not replay older presses.
+      const id = p.identifier ?? -1;
+      if (fingers.has(id)) continue;
+      fingers.add(id);
+      const x = sx(p), y = sy(p);
+      if (hud.tap(x, y, id)) {
+        if (state === 'race' && run.waitingGate >= 0) drive.cancel();
+        fx(() => sound.playUiClick());
+        schedule();
+      } else if (campaign) campaign.down(x, y, p.identifier);
+      else if (state === 'race') drive.begin(run, id, x, null);
+      else if (state === 'lobby') turn = { x, last: x, id, moved: false };
+      if (screen !== 'race' || state !== screen) break;
     }
-    if (campaign) campaign.down(x, y, p.identifier);
-    else if (state === 'race' || state === 'lobby')
-      drag = { x, last: x, origin: run.x, id: p.identifier, moved: false };
   });
   api.onTouchMove((e) => {
     if (!visible) return;
-    if (campaign) {
-      for (const p of e.touches ?? []) campaign.move(sx(p), sy(p), p.identifier);
-      return;
+    const points = e.changedTouches?.length ? e.changedTouches : e.touches ?? [];
+    for (const p of points) {
+      const id = p.identifier ?? -1;
+      if (campaign) campaign.move(sx(p), sy(p), p.identifier);
+      else if (state === 'race') drive.move(run, id, sx(p), w, true);
+      else if (turn && turn.id === id) {
+        if (Math.abs(sx(p) - turn.x) > 5 * unit) turn.moved = true;
+        if (!turn.moved) continue;
+        const da = (turn.last - sx(p)) * 0.014;
+        angle += da;
+        scene3d?.scene.turn(da);
+        turn.last = sx(p);
+      }
     }
-    if (!drag) return;
-    const p = e.touches?.find((t) => t.identifier === drag?.id) ?? e.changedTouches?.[0];
-    if (!p || p.identifier !== drag.id) return;
-    const dx = sx(p) - drag.x;
-    if (Math.abs(dx) > 5 * unit) drag.moved = true;
-    if (!drag.moved) return;
-    if (state === 'lobby') {
-      const da = (drag.last - sx(p)) * 0.014;
-      angle += da;
-      scene3d?.scene.turn(da);
-    } else if (run.waitingGate >= 0) {
-      if (Math.abs(dx) > 16 * unit) run.choose(dx < 0 ? -1 : 1);
-    } else run.steer(drag.origin + (dx * 16) / Math.min(w, 700));
-    drag.last = sx(p);
   });
   function release() {
-    drag = undefined;
-    steering = 0;
+    turn = undefined;
+    drive.cancel();
     campaign?.release();
   }
-  api.onTouchEnd((e) => {
-    if (campaign) {
-      campaign.release(e?.changedTouches?.[0]?.identifier);
-      return;
+  function endTouch(e: TouchEvent | undefined, cancelled: boolean) {
+    for (const id of fingers) {
+      const same = (p: Point) => (p.identifier ?? -1) === id;
+      const ended = e?.changedTouches?.length ? e.changedTouches.some(same) : !e?.touches?.some(same);
+      if (!ended) continue;
+      fingers.delete(id);
+      if (campaign) campaign.release(id === -1 ? undefined : id);
+      if (turn?.id === id) turn = undefined;
+      if (!cancelled && state === 'race') drive.end(run, id, w);
+      else drive.cancel(id);
     }
-    steering = 0;
-    if (drag && e?.touches?.some((p) => p.identifier === drag?.id)) return;
-    if (drag && !drag.moved && state === 'race') {
-      const side = drag.x < w / 2 ? -1 : 1;
-      if (run.waitingGate >= 0) run.choose(side);
-      else run.tapLane(run.build && Math.abs(drag.x / w - 0.5) < 1 / 6 ? 0 : side);
-    }
-    release();
-  });
-  api.onTouchCancel?.(release);
+  }
+  api.onTouchEnd((e) => endTouch(e, false));
+  api.onTouchCancel?.((e) => endTouch(e, true));
   api.onWindowResize?.((e) => {
     resize(e);
     schedule();
@@ -701,6 +703,7 @@ export function startMiniRally(pm: Platform) {
   api.onHide?.(() => {
     visible = scheduled = false;
     frameGeneration++;
+    fingers.clear();
     release();
     pause();
     music();

@@ -418,13 +418,26 @@
 }
 .rr-controls {
   position: absolute;
-  bottom: var(--bottom);
+  bottom: max(var(--bottom), calc(env(safe-area-inset-bottom) + 14px));
   width: 100%;
-  padding: 0 var(--pad);
+  --rail: max(var(--pad), calc(env(safe-area-inset-left) + 10px), calc(env(safe-area-inset-right) + 10px));
+  padding: 0 var(--rail);
   pointer-events: none;
 }
 .rr-controls button {
   pointer-events: auto;
+  position: relative;
+  touch-action: none;
+  -webkit-touch-callout: none;
+}
+/* Include the button's lower bevel and the gap between adjacent keys in the hit area. */
+.rr-controls button::before {
+  content: '';
+  position: absolute;
+  inset: -11px -6px -16px;
+}
+.rr-controls button > * {
+  pointer-events: none;
 }
 .rr-choice > b {
   bottom: calc(100% + 13px);
@@ -933,10 +946,12 @@
   }
 }
 
-@media (max-width: 575px) and (orientation: landscape) {
+@media (max-width: 514px) and (orientation: landscape) {
   .rr-choice > b {
     bottom: calc(100% + 5px);
   }
+}
+@media (max-width: 575px) and (orientation: landscape) {
   .rr-progress {
     width: 24%;
   }
@@ -1305,24 +1320,29 @@
 }
 .rr-drive.lanes {
   width: 100%;
-  gap: clamp(8px, 2.6vw, 18px);
+  display: grid;
+  grid-template-columns: 1fr 1.04fr 1fr;
+  gap: clamp(9px, 2.6vw, 14px);
 }
 .rally .lanes button {
-  flex: 1;
-  font-size: clamp(15px, 2.5vmin, 22px);
+  width: 100%;
+  min-width: 0;
+  font-size: clamp(16px, 2.5vmin, 22px);
   border-width: 2px;
   background: linear-gradient(#315481ed, #122d57ed);
-  height: clamp(46px, 7.6vh, 64px);
+  height: clamp(60px, 8.7vh, 76px);
   border-radius: 1em;
-  gap: 0.36em;
+  gap: 0.32em;
   padding-bottom: 3px;
+  white-space: nowrap;
+  transition: transform 60ms ease-out;
 }
 .lanes button:last-child {
   flex-direction: row-reverse;
 }
 .lanes button svg {
-  width: 1.45em;
-  height: 1.45em;
+  width: 1.6em;
+  height: 1.6em;
 }
 .rally .lanes button.chosen {
   background: linear-gradient(#70eaff, #17b8f6);
@@ -1337,6 +1357,61 @@
 }
 .lanes button.suggest:not(.chosen) svg {
   animation: rr-guide 0.56s ease infinite alternate;
+}
+.lanes button.suggest.chosen svg {
+  display: none;
+}
+.lanes button.suggest.chosen::after {
+  content: '';
+  order: -1;
+  width: 0.9em;
+  height: 0.5em;
+  border: solid currentColor;
+  border-width: 0 0 0.2em 0.2em;
+  transform: translateY(-0.12em) rotate(-45deg);
+}
+.rally .lanes button.held {
+  transform: translateY(3px);
+  filter: brightness(1.16);
+  box-shadow:
+    inset 0 3px 0 #0003,
+    0 2px 0 var(--ink);
+}
+@media (orientation: landscape) and (max-height: 535px), (orientation: landscape) and (any-pointer: coarse) {
+  .rr-controls {
+    --rail: max(3.5vw, calc(env(safe-area-inset-left) + 10px), calc(env(safe-area-inset-right) + 10px));
+  }
+  .rr-steering,
+  .rr-choice > div {
+    width: 100%;
+    max-width: none;
+  }
+  .rr-drive.lanes {
+    grid-template-columns: min(29%, 184px) min(34%, 150px) min(29%, 184px);
+    justify-content: space-between;
+    max-width: none;
+  }
+  .rally .lanes button {
+    height: clamp(54px, 16vh, 76px);
+  }
+  .rally .lanes button[data-steer='0'],
+  .rally .lanes button.rr-trick {
+    height: clamp(48px, 13.5vh, 66px);
+    align-self: end;
+  }
+  .rally .rr-part {
+    max-width: min(29%, 200px);
+    min-height: clamp(54px, 16vh, 76px);
+    font-size: clamp(16px, 3.4vmin, 23px);
+  }
+}
+@media (max-width: 360px) {
+  .rr-controls {
+    --rail: max(10px, env(safe-area-inset-left), env(safe-area-inset-right));
+  }
+  .rally .lanes button {
+    font-size: 15px;
+  }
 }
 @keyframes rr-guide {
   to {
@@ -1469,7 +1544,6 @@
 @media (max-height: 535px) and (orientation: landscape) {
   .rr-steering {
     display: block;
-    width: min(100%, 462px);
   }
   .rr-kit {
     display: none;
@@ -1480,11 +1554,6 @@
   }
   .rr-velocity {
     margin: 0 8px 0 auto;
-  }
-  .rally .lanes button {
-    height: 39px;
-    font-size: 13px;
-    max-width: 108px;
   }
   .rr-choice > .rr-fit {
     min-width: 0;
@@ -1518,7 +1587,7 @@
     max-width: none;
   }
   .rally .rr-part {
-    max-width: 31vw;
+    max-width: 29%;
   }
 }
 .rr-progress [data-stat='rival'] {
@@ -1542,7 +1611,6 @@
   pointer-events: none;
 }
 .rally .lanes .rr-trick {
-  flex: 1.35;
   position: relative;
   font-size: clamp(13px, 2.25vmin, 21px);
   white-space: nowrap;
@@ -1705,9 +1773,6 @@
     top: calc(var(--top) + 84px);
     left: var(--pad);
     right: auto;
-  }
-  .rally .lanes .rr-trick {
-    max-width: 140px;
   }
 }
 @media (max-width: 400px), (max-height: 640px) {

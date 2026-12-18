@@ -33,6 +33,7 @@ import {
 import { rallyLogo } from './RallyLogo';
 import { RallyScene } from './RallyScene';
 import { CanvasScene } from './CanvasScene';
+import { RaceTouch, type Lane } from './RaceTouch';
 
 const paths = {
   wing: 'M2 5l10 4 10-4-2 7-6 2-2 5-2-5-6-2z',
@@ -85,14 +86,8 @@ export class RallyGame {
   private preview: Part = 'wide';
   private abort = new AbortController();
   private pressed = new Set<string>();
-  private pointer?: {
-    id: number;
-    start: number;
-    last: number;
-    origin: number;
-    side: Side | 0;
-    dragged: boolean;
-  };
+  private touch = new RaceTouch();
+  private rotation?: { id: number; start: number; last: number };
   private duel = readDuel(location.hash);
   private pendingDuel?: ReturnType<typeof readDuel>;
   private get challenge() {
@@ -185,6 +180,7 @@ export class RallyGame {
     this.view.addEventListener('pointermove', this.move, opts);
     this.view.addEventListener('pointerup', this.up, opts);
     this.view.addEventListener('pointercancel', this.cancel, opts);
+    this.view.addEventListener('lostpointercapture', this.cancel, opts);
     window.addEventListener('keydown', this.keyDown, opts);
     window.addEventListener('keyup', this.keyUp, opts);
     window.addEventListener('blur', this.pause, opts);
@@ -454,6 +450,8 @@ export class RallyGame {
       );
     }
     const index = r.waitingGate;
+    const held = this.touch.held(r);
+    const queued = r.queuedLane;
     if (r.targetLane !== null) {
       set(h.notice, (r.hits === 2 ? '独轮 · ' : '') + r.guidance);
       h.notice.classList.add('safe');
@@ -461,7 +459,18 @@ export class RallyGame {
     } else h.notice.classList.remove('safe');
     if (r.targetLane === null && r.time >= this.promptUntil) {
       const warn = (r.offset > 44 && r.offset < 58) || (r.offset > 70 && r.offset < 80);
-      set(h.notice, r.build ? r.guidance : warn ? '躲开红白路障' : r.d > LENGTH - 25 ? '冲向终点！' : '');
+      set(
+        h.notice,
+        r.innerLine
+          ? '已靠内 · 出岔路后可换道'
+          : r.build
+            ? r.guidance
+            : warn
+              ? '躲开红白路障'
+              : r.d > LENGTH - 25
+                ? '冲向终点！'
+                : '',
+      );
     }
     set(h.combo, r.streak >= 3 ? (r.streak % 5 === 0 ? '连收 +50' : '连收 ×' + r.streak) : '');
     const key = [index, r.route, r.boosts, !r.build && !!r.lane, this.trickLabel].join('|');
@@ -490,7 +499,7 @@ export class RallyGame {
       if (!hidden) this.marker.style.left = fitFraction(r.fitDistance) * 100 + '%';
     }
     const target = r.targetLane;
-    const selected = Math.round(clamp(r.target / 4, -1, 1));
+    const selected = queued ?? (r.innerLine ? null : Math.round(clamp(r.target / 4, -1, 1)));
     for (const button of this.laneButtons) {
       if (button.dataset.side !== undefined) {
         const state = String(Number(button.dataset.side) === r.pending);
@@ -499,6 +508,11 @@ export class RallyGame {
         const side = Number(button.dataset.steer);
         button.classList.toggle('suggest', target !== null && side * 4 === target);
         button.classList.toggle('chosen', side === selected);
+        button.classList.toggle('held', side === held);
+        const state = String(side === selected);
+        if (button.getAttribute('aria-pressed') !== state) button.setAttribute('aria-pressed', state);
+        const caption = button.querySelector('span');
+        if (caption) set(caption, side === queued ? '已预选' : button.getAttribute('aria-label')!);
       }
     }
   }
@@ -533,7 +547,7 @@ export class RallyGame {
         this.marker = h.controls.querySelector('em')!;
       }
     } else if (r.build) {
-      const title = this.auto ? '自动装配' : !r.part ? '点按或拖动变道' : equipment(r.route);
+      const title = this.auto ? '自动装配' : !r.part ? '点按或滑过方向键换道' : equipment(r.route);
       const button = (side: Side | 0, label: string, arrow: keyof typeof paths) =>
         `<button data-steer="${side}" aria-label="${label}">${icon(arrow)}<span>${label}</span></button>`;
       const middle = this.trickLabel
@@ -735,13 +749,14 @@ export class RallyGame {
   }
 
   private click = (e: MouseEvent) => {
-    const lane = (e.target as Element).closest<HTMLButtonElement>('button[data-steer]');
-    if (lane && e.detail === 0 && this.state === 'race') {
-      this.run.tapLane(Number(lane.dataset.steer) as Side | 0);
+    const btn = (e.target as Element).closest<HTMLButtonElement>('button');
+    if (!btn) return;
+    if (this.state === 'race' && this.raceButton(btn)) {
+      // Pointer actions are handled on contact. Keep keyboard/assistive activation.
+      if (e.detail === 0 && !btn.disabled) this.driveButton(btn);
       return;
     }
-    const btn = (e.target as Element).closest<HTMLButtonElement>('button[data-do]');
-    if (!btn) return;
+    if (!btn.dataset.do) return;
     sound.unlock();
     sound.playUiClick();
     const value = btn.dataset.value || '';
@@ -767,9 +782,6 @@ export class RallyGame {
       case 'ghost':
         this.career.toggle(btn.dataset.do === 'ghost' ? 'ghost' : 'equipped');
         this.openCareer();
-        break;
-      case 'trick':
-        if (this.state === 'race') this.run.trick();
         break;
       case 'daily':
         this.daily();
@@ -857,9 +869,6 @@ export class RallyGame {
       case 'share':
         void this.share(this.run.result);
         break;
-      case 'pick':
-        this.run.choose(Number(btn.dataset.side) as Side);
-        break;
       case 'wide':
       case 'spring':
         this.preview = btn.dataset.do;
@@ -930,62 +939,70 @@ export class RallyGame {
     else if (this.run.build) this.run.tapLane(side);
     else this.run.steer(this.run.x + side * 2.2);
   }
+  private raceButton(b: HTMLButtonElement) {
+    return b.dataset.steer !== undefined || b.dataset.do === 'pick' || b.dataset.do === 'trick';
+  }
+  private driveButton(b: HTMLButtonElement) {
+    if (b.dataset.do === 'trick') this.run.trick();
+    else if (b.dataset.do === 'pick') {
+      this.touch.cancel();
+      this.run.choose(Number(b.dataset.side) as Side);
+      sound.playUiClick();
+    } else this.run.tapLane(Number(b.dataset.steer) as Lane);
+  }
   private down = (e: PointerEvent) => {
-    if (
-      !e.isPrimary ||
-      e.button !== 0 ||
-      (this.state !== 'lobby' && this.state !== 'garage' && this.state !== 'race')
-    )
-      return;
+    if (e.button !== 0) return;
     const b = (e.target as Element).closest('button');
-    if (b && !b.dataset.steer) return;
-    if (b?.dataset.steer === '0') {
-      this.run.tapLane(0);
+    if (this.state === 'race') {
+      if (b && (!this.raceButton(b) || b.disabled)) return;
+      if (b && b.dataset.steer === undefined) {
+        e.preventDefault();
+        this.driveButton(b);
+        return;
+      }
+      // Capture on the persistent layer: the HUD swaps its controls during
+      // tricks, boosts and at gates. The finger can slide across all three keys.
+      const row = b?.closest('.lanes');
+      let pad;
+      if (row) {
+        const [left, middle, right] = Array.from(row.children, (el) => el.getBoundingClientRect());
+        pad = { leftEnd: (left.right + middle.left) / 2, rightStart: (middle.right + right.left) / 2 };
+      }
+      e.preventDefault();
+      this.view.setPointerCapture(e.pointerId);
+      this.touch.begin(this.run, e.pointerId, e.clientX, b ? (Number(b.dataset.steer) as Lane) : null, pad);
       return;
     }
+    if (!e.isPrimary || b || (this.state !== 'lobby' && this.state !== 'garage')) return;
     if (this.state === 'garage' && (e.target as Element).closest('.rr-studio')) return;
-    const side = Number(b?.dataset.steer ?? 0) as Side | 0;
     this.view.setPointerCapture(e.pointerId);
-    this.pointer = {
-      id: e.pointerId,
-      start: e.clientX,
-      last: e.clientX,
-      origin: this.run.x,
-      side,
-      dragged: false,
-    };
-    if (side) this.nudge(side);
+    this.rotation = { id: e.pointerId, start: e.clientX, last: e.clientX };
   };
   private move = (e: PointerEvent) => {
-    const p = this.pointer;
-    if (!p || p.id !== e.pointerId || p.side) return;
-    const delta = e.clientX - p.start;
-    if (Math.abs(delta) > 5) p.dragged = true;
-    if (!p.dragged) return;
-    if (this.state === 'lobby' || this.state === 'garage') this.scene.turn((p.last - e.clientX) * 0.014);
-    else if (this.run.waitingGate >= 0) {
-      if (Math.abs(delta) >= 16) this.run.choose(delta < 0 ? -1 : 1);
-    } else this.run.steer(p.origin + (delta * 16) / Math.min(700, innerWidth));
+    if (this.state === 'race') {
+      this.touch.move(this.run, e.pointerId, e.clientX, innerWidth, e.pointerType === 'touch');
+      return;
+    }
+    const p = this.rotation;
+    if (!p || p.id !== e.pointerId || (p.last === p.start && Math.abs(e.clientX - p.start) <= 5)) return;
+    this.scene.turn((p.last - e.clientX) * 0.014);
     p.last = e.clientX;
   };
   private up = (e: PointerEvent) => {
-    const p = this.pointer;
-    if (!p || p.id !== e.pointerId) return;
-    if (this.state === 'race' && !p.side && !p.dragged) {
-      const side = e.clientX < innerWidth / 2 ? -1 : 1;
-      if (this.run.waitingGate >= 0) this.run.choose(side);
-      else this.run.tapLane(this.run.build && Math.abs(e.clientX / innerWidth - 0.5) < 1 / 6 ? 0 : side);
-    }
-    this.pointer = undefined;
+    if (this.state === 'race') this.touch.end(this.run, e.pointerId, innerWidth);
+    this.cancel(e);
   };
-  private cancel = () => {
-    this.pointer = undefined;
+  private cancel = (e: PointerEvent) => {
+    this.touch.cancel(e.pointerId);
+    if (this.rotation?.id === e.pointerId) this.rotation = undefined;
   };
   private resetInput() {
     this.pressed.clear();
-    this.pointer = undefined;
+    this.touch.cancel();
+    this.rotation = undefined;
   }
   private resize = () => {
+    this.touch.cancel();
     this.scene.resize();
     if (this.state === 'paused' || this.state === 'book' || this.state === 'result') {
       this.scene.render(this.run, 0, this.state === 'book', false, this.podium);
@@ -1002,7 +1019,7 @@ export class RallyGame {
     this.lastTick = now;
     if (this.state === 'race') {
       const dir =
-        this.pointer?.side ||
+        this.touch.held(this.run) ||
         Number(this.pressed.has('ArrowRight') || this.pressed.has('KeyD')) -
           Number(this.pressed.has('ArrowLeft') || this.pressed.has('KeyA'));
       if (dir && !this.run.build) this.nudge(dir < 0 ? -1 : 1);
