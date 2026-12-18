@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { courses } from './Workshop';
 import { CASTLE, BRIDGE, GATES, LENGTH, Part, RallyRun, sideOfSpring } from './RallyRun';
+import { roadX, roadYaw, SCENERY_SPAN, VENTS } from './Road';
 
 const red = 0xef3946,
   white = 0xfffefa,
@@ -13,11 +14,19 @@ const paint = new T.Color();
 // Batches use forward distance, the same coordinate as the simulation. +Y is up.
 class Batch {
   readonly mesh: T.InstancedMesh;
+  private slope = 0;
+  private intercept = 0;
   constructor(parent: T.Group, geo: T.BufferGeometry, mat: T.Material, cap: number) {
     this.mesh = new T.InstancedMesh(geo, mat, cap);
     this.mesh.count = 0;
     this.mesh.frustumCulled = false;
     parent.add(this.mesh);
+  }
+  // Use a shear instead of rotating road tiles. Every seam then shares both
+  // endpoints exactly, and each lane is still the same width in world X.
+  align(d: number, x: number, slope = 0) {
+    this.slope = slope;
+    this.intercept = x - d * slope;
   }
   put(
     x: number,
@@ -31,10 +40,16 @@ class Batch {
     rz = 0,
     rx = 0,
   ) {
-    matrix.position.set(x, y, -d);
+    matrix.position.set(x + this.intercept + d * this.slope, y, -d);
     matrix.rotation.set(rx, ry, rz);
     matrix.scale.set(w, h, l);
     matrix.updateMatrix();
+    if (this.slope) {
+      const e = matrix.matrix.elements;
+      e[0] -= this.slope * e[2];
+      e[4] -= this.slope * e[6];
+      e[8] -= this.slope * e[10];
+    }
     this.mesh.setMatrixAt(this.mesh.count, matrix.matrix);
     this.mesh.setColorAt(this.mesh.count++, paint.setHex(color));
   }
@@ -66,6 +81,10 @@ export class Track {
   private studs = new Batch(this.root, this.disc, this.mat, 600);
   private gleam = new Batch(this.root, this.box, this.lit, 400);
   private pad = new T.Group();
+  private impactX?: number;
+  private spin = new T.Quaternion();
+  private angles = new T.Euler();
+  private peg = new T.Vector3();
 
   constructor(readonly course?: number) {
     for (let start = -12; start < LENGTH + 16; start += 30) this.section(start);
@@ -113,6 +132,10 @@ export class Track {
     const laneMark = [white, 0x498ec7, 0xffdb93][biome];
     for (let d = start; d < start + 30; d += 2) {
       const mid = d + 1;
+      const from = roadX(d, this.course);
+      const slope = (roadX(d + 2, this.course) - from) / 2;
+      boxes.align(d, from, slope);
+      dots.align(d, from, slope);
       const gate = GATES.findIndex((v) => mid >= v && mid < v + BRIDGE.merge);
       const delta = mid - GATES[gate];
       const split = gate >= 0 ? sideOfSpring(gate) : 0;
@@ -129,9 +152,9 @@ export class Track {
         const stripe = (d / 2) % 2 === 0;
         const xx = 3.5 * side;
         // The curbs pick up the course colours. Forks keep their fixed yellow/blue coding.
-        boxes.put(xx, -0.26, mid, 6.995, 0.52, 1.995, (sand ? lane : road)[stripe ? 0 : 1]);
+        boxes.put(xx, -0.26, mid, 7, 0.52, 2, (sand ? lane : road)[stripe ? 0 : 1]);
         boxes.put(side * 6.89, -0.52, mid, 0.46, 0.8, 2, trim);
-        boxes.put(side * 6.88, 0.055, mid, 0.55, 0.18, 1.99, stripe ? rail : white);
+        boxes.put(side * 6.88, 0.055, mid, 0.55, 0.18, 2, stripe ? rail : white);
         boxes.put(side * 6.4, 0.012, mid, 0.13, 0.025, 2, laneMark);
         const edge = !sand ? inset : !special ? 0xe29d38 : gate === 1 ? 0x008acc : 0x7944c9;
         for (let k = 0; k < 3; k++) {
@@ -196,6 +219,7 @@ export class Track {
   }
 
   update(run: RallyRun, time: number, showroom: boolean) {
+    if (!run.smashed) this.impactX = undefined;
     for (const g of this.sections) {
       const d = g.userData.start - run.d;
       g.visible = d > -48 && d < (showroom ? 28 : 74);
@@ -206,7 +230,10 @@ export class Track {
       light = this.gleam;
     b.mesh.count = c.mesh.count = light.mesh.count = 0;
     if (!showroom) {
-      if (run.build && run.d > CASTLE - 64) this.castle(run);
+      if (run.build) {
+        this.landmarks(run.d, time);
+        if (run.d > CASTLE - 64) this.castle(run, time);
+      }
       for (const item of run.items) {
         if (item.d > run.d + 54) break;
         if (item.d < run.d - 6 || item.used) continue;
@@ -214,6 +241,7 @@ export class Track {
         let x = item.x;
         if (run.magnet && kind === 'brick' && Math.abs(run.x - x) < 3.7 && d >= run.d)
           x += (run.x - x) * Math.max(0, 1 - (d - run.d) / 5);
+        x += roadX(d, this.course);
         if (kind === 'brick') {
           this.gold(x, d, item.y, time);
         } else if (kind === 'barrier') {
@@ -233,13 +261,108 @@ export class Track {
       for (let i = run.route.length; i < GATES.length; i++) {
         if (GATES[i] - run.d > 55) break;
         const s = sideOfSpring(i);
-        this.token(3.5 * s, GATES[i], 'spring', time, run.pending === s);
-        this.token(-3.5 * s, GATES[i], 'wide', time, run.pending === -s);
+        const center = roadX(GATES[i], this.course);
+        this.token(center + 3.5 * s, GATES[i], 'spring', time, run.pending === s);
+        this.token(center - 3.5 * s, GATES[i], 'wide', time, run.pending === -s);
       }
     }
     b.upload();
     c.upload();
     light.upload();
+  }
+
+  // Reuse the same three instance buffers as the collectibles. These landmarks
+  // stay on the shores or above the camera, clear of all three driving lanes.
+  private landmarks(distance: number, time: number) {
+    for (let start = 0; start < LENGTH; start += SCENERY_SPAN) {
+      if (start + SCENERY_SPAN < distance - 16 || start > distance + 80) continue;
+      const sign = start % (2 * SCENERY_SPAN) ? -1 : 1;
+      const d = start + (this.course === 1 ? 50 : 23);
+      if (this.course === 2) {
+        for (const vent of VENTS) {
+          const at = start + vent.distance;
+          if (at < distance - 16 || at > distance + 80) continue;
+          this.erupt(roadX(at, this.course) + sign * vent.x, at, vent.scale, time);
+        }
+      } else if (d >= distance - 16 && d <= distance + 80) {
+        const center = roadX(d, this.course);
+        if (this.course === 1) this.cableCar(center, d, time);
+        else this.pinwheel(center - sign * 12.4, d, time, sign);
+      }
+    }
+  }
+
+  private pinwheel(x: number, d: number, time: number, sign: number) {
+    const b = this.props,
+      c = this.studs;
+    const y = 4.12 + 0.12 * Math.sin(d + time * 1.7);
+    c.put(x, -2.95, d, 4.7, 0.16, 4.7, 0x95ffff);
+    c.put(x, -2.57, d, 3.88, 0.7, 3.88, navy);
+    c.put(x, -2.19, d, 3.45, 0.37, 3.45, yellow);
+    c.put(x, (y - 2) / 2, d, 0.59, y + 2, 0.59, white);
+    for (let k = 0; k < 3; k++) c.put(x, -1.45 + k * 1.35, d, 0.63, 0.55, 0.63, red);
+    for (let i = 0; i < 4; i++) {
+      const a = sign * time * 1.49 + d + (i * Math.PI) / 2;
+      const u = Math.cos(a),
+        v = Math.sin(a);
+      const color = i % 2 ? 0x05cbef : 0xff4d41;
+      b.put(x + u * 1.72, y + v * 1.72, d - 0.52, 3.13, 0.76, 0.27, color, 0, a);
+      b.put(x + u * 2.89, y + v * 2.89, d - 0.53, 0.26, 0.78, 0.3, white, 0, a);
+      b.put(x + u * 2.14 - v * 0.51, y + v * 2.14 + u * 0.51, d - 0.5, 1.78, 0.33, 0.22, color, 0, a);
+      c.put(x + u * 2.35, y + v * 2.35, d - 0.69, 0.37, 0.16, 0.37, color, 0, 0, Math.PI / 2);
+    }
+    c.put(x, y, d - 0.53, 1.45, 0.96, 1.45, white, 0, 0, Math.PI / 2);
+    c.put(x, y, d - 1.06, 1, 0.25, 1, yellow, 0, 0, Math.PI / 2);
+  }
+
+  private cableCar(x: number, d: number, time: number) {
+    const b = this.props,
+      c = this.studs;
+    // The underside is higher than the maximum chase camera, even during a jump.
+    b.put(x, 13.25, d, 26, 0.14, 0.15, navy);
+    for (const s of [-1, 1]) {
+      const tower = x + s * 13;
+      c.put(tower, 5.21, d, 0.63, 16.44, 0.63, 0x335488);
+      c.put(tower, 13.27, d, 1.43, 0.58, 1.43, white);
+      c.put(tower, 13.73, d, 0.87, 0.35, 0.87, red);
+      c.put(tower, -2.45, d, 3.44, 1.11, 3.44, 0x87efff);
+      c.put(tower, -1.8, d, 3.58, 0.36, 3.58, white);
+    }
+    const cabin = x + Math.sin(time * 0.43 + d) * 10.4;
+    b.put(cabin, 12.96, d, 0.18, 0.96, 0.18, navy);
+    b.put(cabin, 12.56, d, 3.56, 0.34, 2.3, white);
+    b.put(cabin, 11.65, d, 3.23, 1.55, 2, 0x123f68);
+    b.put(cabin, 10.52, d, 3.42, 0.88, 2.24, 0xff4735);
+    b.put(cabin, 10.12, d, 2.93, 0.26, 1.94, navy);
+    for (const s of [-1, 1]) {
+      b.put(cabin + 0.78 * s, 11.71, d - 1.04, 1.31, 1.11, 0.12, 0x63dfff);
+      b.put(cabin + 0.78 * s, 12.02, d - 1.11, 1.3, 0.16, 0.04, white);
+      c.put(cabin + 1.03 * s, 12.79, d, 0.61, 0.21, 0.61, white);
+      this.gleam.put(cabin + 1.23 * s, 10.5, d - 1.14, 0.41, 0.26, 0.12, yellow);
+    }
+  }
+
+  private erupt(x: number, d: number, scale: number, time: number) {
+    // Ballistic embers rise from the actual crater and land back on the cone.
+    const lip = -1.28 + 7.86 * scale;
+    for (let i = 0; i < 19; i++) {
+      const phase = (time * 0.58 + d * 0.13 + i * 0.618) % 1;
+      const angle = i * 2.4;
+      const r = phase * (2.26 + (i % 4) * 0.65) * scale;
+      const h = (4 * phase * (1 - phase) * (2.2 + (i % 5)) - phase * 3.4) * scale;
+      const size = (0.36 + (i % 3) * 0.15) * scale * (1 - phase * 0.56);
+      this.gleam.put(
+        x + r * Math.sin(angle),
+        lip + h,
+        d + r * Math.cos(angle),
+        size,
+        size * 1.42,
+        size,
+        phase < 0.42 ? 0xffec54 : 0xff6313,
+        i + phase * 4,
+        phase * 8,
+      );
+    }
   }
 
   private gold(x: number, d: number, height: number, time: number) {
@@ -277,6 +400,9 @@ export class Track {
   private boostGate(x: number, d: number, time: number, posts: boolean) {
     const b = this.props,
       glow = this.gleam;
+    const slope = -Math.tan(roadYaw(d, this.course));
+    b.align(d, 0, slope);
+    glow.align(d, 0, slope);
     const pulse = Math.floor(time * 5) % 3;
     b.put(x, 0.052, d, 3.4, 0.11, 4.2, 0x024459);
     b.put(x, 0.11, d, 3.14, 0.038, 4.02, 0x00b477);
@@ -305,6 +431,8 @@ export class Track {
       b.put(x + 0.51 * s, y, d, 1.28, 0.41, 0.34, 0x006257, 0, s * 0.48);
       glow.put(x + 0.51 * s, y + 0.02, d - 0.19, 1.19, 0.24, 0.1, 0x68ff9c, 0, s * 0.48);
     }
+    b.align(0, 0);
+    glow.align(0, 0);
   }
 
   private token(x: number, d: number, part: Part, t: number, selected: boolean) {
@@ -368,46 +496,91 @@ export class Track {
       c.put(x, y, d - 0.66, 0.87, 0.14, 0.87, white, 0, 0, Math.PI / 2);
     }
   }
-  // Each brick tumbles on its own trajectory. A stronger impact flings the outer towers farther.
-  private castle(run: RallyRun) {
-    const t = run.smashAge;
-    if (t > 1.8) return;
+  // The shock travels out from the actual strike point, detaching the closest
+  // bricks first. Lock the impact position so steering cannot redirect debris.
+  private castle(run: RallyRun, time: number) {
+    const age = run.smashAge;
+    if (age >= 1.8) return;
+    if (run.smashed) this.impactX ??= run.x;
+    const strike = this.impactX ?? run.x;
+    const scale = Math.min(1, (1.8 - age) / 0.32);
+    const v = (run.smashed + 2) * 1.65;
     const theme = [
       [0x1468db, 0x0e9cfc],
       [0x673ecc, 0x23bbef],
       [0xae1e44, 0xff6622],
     ][run.build!.course];
     for (let col = -6; col <= 6; col++) {
-      const tower = Math.abs(col) >= 4;
+      const side = Math.abs(col);
+      const tower = side >= 4;
       for (let row = 0; row < (tower ? 8 : 5); row++) {
         if (row === (tower ? 7 : 4) && col % 2 !== 0) continue;
         const id = (col + 7) * 31 + row * 7;
         const angle = Math.sin(id * 4.72);
-        const v = (run.smashed + 2) * 1.65;
-        const x = col + ((col > run.x ? 1 : -1) * 0.65 + angle * 0.46) * v * t;
-        const y = 0.42 + row * 0.83 + (3 + v * (0.54 + 0.5 * Math.cos(id))) * t - 9.8 * t * t;
-        const d = CASTLE + (1 + Math.sin(id * 7) * 0.7) * v * t;
+        const t = Math.max(0, age - Math.hypot(col - strike, row * 0.76) * 0.017);
+        const band = row === 3 || row === 6 || row === 0;
+        const gate = side < 2 && row < 3;
+        const slit = tower && side === 5 && (row === 5 || row === 4);
+        const depth = (tower ? 1.86 : gate ? 0.89 : 1.24) + (band ? 0.26 : 0);
+        const x = col + ((col > strike ? 1 : -1) * 0.94 + angle * 0.34) * v * t;
+        const y = 0.42 + row * 0.83 + (3.2 + v * (0.56 + 0.46 * Math.cos(id))) * t - 9.8 * t * t;
+        const d = CASTLE + 1.15 - depth / 2 + (0.62 + Math.sin(id * 7) * 0.88) * v * t;
         if (y < -0.5) continue;
-        const tint =
-          row === 3 || row === 6 || row === 0
-            ? yellow
-            : tower && row === 5 && Math.abs(col) === 5
-              ? navy
-              : theme[(col + row + 8) % 2];
-        this.props.put(x, y, d, 0.985, 0.81, 1.35, tint, angle * t * 5, t * Math.sin(id) * 6, t * 4);
+        const tint = slit || gate ? navy : band ? yellow : theme[(col + row + 8) % 2];
+        const yaw = angle * t * 5,
+          pitch = Math.cos(id) * t * 7,
+          roll = t * Math.sin(id) * 6;
+        this.props.put(x, y, d, 0.985 * scale, 0.81 * scale, depth * scale, tint, yaw, roll, pitch);
+        // Studs are children of each tumbling brick, not a second cloud of particles.
+        this.spin.setFromEuler(this.angles.set(pitch, yaw, roll));
+        for (const dx of [-0.24, 0.24]) {
+          const p = this.peg.set(dx, 0.47, 0).applyQuaternion(this.spin).multiplyScalar(scale);
+          this.studs.put(
+            x + p.x,
+            y + p.y,
+            d - p.z,
+            0.29 * scale,
+            0.145 * scale,
+            0.32 * scale,
+            tint,
+            yaw,
+            roll,
+            pitch,
+          );
+        }
         if (!t) {
-          for (const dx of [-0.24, 0.24]) this.studs.put(x + dx, y + 0.47, d, 0.29, 0.145, 0.32, tint);
-          if (Math.abs(col) < 2 && row === 2)
-            this.gleam.put(x, y, d - 0.695, 0.75, 0.5, 0.04, white, 0, col * 0.52);
+          if (gate) {
+            // A rising chevron marks the breakable gate.
+            for (const s of [-1, 1]) {
+              if (col === s && row === 1)
+                this.gleam.put(x, y, d - 0.49, 1.02, 0.43, 0.11, yellow, 0, -s * 0.6);
+              if (!col && row === 2)
+                this.gleam.put(x + s * 0.25, y - 0.32, d - 0.48, 0.66, 0.42, 0.09, white, 0, -s * 0.6);
+            }
+          }
+          if (slit) this.gleam.put(x, y, d - 0.95, 0.29, 0.69, 0.09, 0xffda52);
         }
       }
     }
-    if (!t)
-      for (const s of [-1, 1]) {
-        this.props.put(s * 5, 7.2, CASTLE, 0.1, 2.9, 0.1, navy);
-        this.props.put(s * 5 + 0.74, 8.23, CASTLE, 1.39, 0.84, 0.12, red);
-        this.gleam.put(s * 5 + 0.7, 8.23, CASTLE - 0.09, 0.44, 0.44, 0.04, yellow, 0, 0.79);
+    for (const s of [-1, 1]) {
+      const t = Math.max(0, age - Math.hypot(s * 5 - strike, 5.32) * 0.017);
+      const x = s * (5 + v * t);
+      const y = 7.2 + (v - 8.3 * t) * t;
+      const d = CASTLE + t * v;
+      this.props.put(x, y, d, 0.12 * scale, 2.9 * scale, 0.12 * scale, navy);
+      for (let i = 0; i < 5; i++) {
+        const flutter = 0.12 * Math.sin(time * 6 - i * 0.85);
+        this.props.put(
+          x + (0.22 + i * 0.36) * scale,
+          y + (0.9 + flutter) * scale,
+          d,
+          0.361 * scale,
+          0.98 * scale,
+          0.12 * scale,
+          i === 1 ? white : red,
+        );
       }
+    }
   }
   dispose() {
     this.root.traverse((o) => {

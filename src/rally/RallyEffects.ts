@@ -1,5 +1,6 @@
 import * as T from 'three';
 import type { RallyRun } from './RallyRun';
+import { roadX, roadYaw } from './Road';
 
 // The sky follows only camera orientation. The same horizon tint drives distant fog.
 export function makeSky() {
@@ -79,13 +80,16 @@ export class Slipstream {
       const k = (run.d * 0.083 + j * 0.618) % 1;
       const x = (j % 2 ? 1 : -1) * (3.1 + (j % 7) * 0.55);
       const width = 0.029 * Math.sin(k * Math.PI);
-      cursor.position.set(run.x * 0.65 + x, 0.35 + ((j * 7) % 13) * 0.38, -run.d - 13 + k * 20);
+      const d = run.d + 13 - k * 20;
+      cursor.rotation.y = roadYaw(d, run.build?.course);
+      cursor.position.set(roadX(d, run.build?.course) + run.x * 0.65 + x, 0.35 + ((j * 7) % 13) * 0.38, -d);
       cursor.scale.set(width, width, (0.8 + (j % 4)) * e);
       cursor.updateMatrix();
       mesh.setMatrixAt(mesh.count, cursor.matrix);
       mesh.setColorAt(mesh.count++, this.color.setHex(j % 3 ? 0xfffeef : tint));
     }
     if (run.turbine || run.boost) {
+      cursor.rotation.y = 0;
       exhaust.updateWorldMatrix(true, false);
       for (const side of [-1, 1]) {
         const len = (0.82 + 0.16 * Math.sin(t * 37 + side)) * e;

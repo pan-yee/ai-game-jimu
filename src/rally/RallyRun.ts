@@ -13,6 +13,8 @@ export type RunEvent =
   | 'boost'
   | 'sand'
   | 'bank'
+  | 'trick'
+  | 'trickLand'
   | 'smash';
 export const LENGTH = 366;
 export const GATES = [32, 146, 260];
@@ -21,6 +23,7 @@ export const FIT = { approach: 26, begin: 15, end: 8, stop: 5 };
 export const fitFraction = (distance: number) =>
   clamp((FIT.approach - distance) / (FIT.approach - FIT.stop), 0, 1);
 export const BRIDGE = { launch: 18, near: 20, far: 34, land: 37, merge: 54 };
+export const TRICK = { open: 8, close: 24, points: 100 };
 export const sideOfSpring = (index: number): Side => (index === 1 ? 1 : -1);
 export const lanePart = (index: number, side: Side): Part =>
   side === sideOfSpring(index) ? 'spring' : 'wide';
@@ -151,13 +154,15 @@ export class RallyRun {
   private tuned = false;
   lastPerfect = false;
   perfectCount = 0;
+  tricks = 0;
+  private trickStart = -1;
   target = 0;
   bank = 0;
   private nextItem = 0;
 
   constructor(
     private readonly notify: (event: RunEvent) => void = () => {},
-    private readonly automatic = false,
+    readonly automatic = false,
     readonly build: Build | null = { course: 0, design: STOCK },
   ) {
     this.items = courseItems(build);
@@ -177,6 +182,28 @@ export class RallyRun {
   }
   get perfectPending() {
     return this.tuned && !!this.pending;
+  }
+  get trickName() {
+    if (!this.lane || !this.build || this.automatic || this.over || this.offset >= BRIDGE.land) return '';
+    return (this.part === 'spring' ? ['后空翻', '侧空翻', '螺旋翻'] : ['甩尾', '水漂', '磁力漂移'])[
+      this.currentTerrain
+    ];
+  }
+  get trickArmed() {
+    return this.trickStart >= 0;
+  }
+  get canTrick() {
+    return !!this.trickName && !this.trickArmed && this.offset >= TRICK.open && this.offset <= TRICK.close;
+  }
+  get trickProgress() {
+    if (!this.trickArmed) return 0;
+    return clamp((this.offset - this.trickStart) / (BRIDGE.land - this.trickStart), 0, 1);
+  }
+  trick() {
+    if (!this.canTrick) return false;
+    this.trickStart = Math.max(this.part === 'spring' ? BRIDGE.launch : 12, this.offset);
+    this.notify('trick');
+    return true;
   }
   get offset() {
     return this.route.length ? this.d - GATES[this.route.length - 1] : -100;
@@ -304,6 +331,13 @@ export class RallyRun {
         if (at(BRIDGE.launch)) this.notify('jump');
         if (at(BRIDGE.land)) this.notify('land');
       } else if (at(12)) this.notify('sand');
+      if (this.trickArmed && at(BRIDGE.land)) {
+        this.trickStart = -1;
+        this.tricks++;
+        this.bank += TRICK.points;
+        this.boost = 1.1;
+        this.notify('trickLand');
+      }
       if (at(this.build ? 47 : BRIDGE.merge)) {
         this.lane = null;
         if (!this.build) this.target = this.x;

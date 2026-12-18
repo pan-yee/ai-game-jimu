@@ -1,5 +1,5 @@
 import { spriteIndex, paints, STOCK } from '../rally/Workshop';
-import { drawTrack } from '../rally/CanvasTrack';
+import { drawTrack, drawTrick } from '../rally/CanvasTrack';
 import { Part, RallyRun, RunEvent, clamp } from '../rally/RallyRun';
 
 // Only needed if the host rejects offscreen WebGL2 or cannot composite it.
@@ -39,7 +39,8 @@ export class RallyFallback {
   }
   effect(event: RunEvent | 'finish') {
     const part = event === 'spring' || event === 'wide';
-    const n = event === 'finish' ? 80 : part || event === 'hit' ? 20 : event === 'brick' ? 4 : 10;
+    const burst = part || event === 'hit' || event === 'trickLand';
+    const n = event === 'finish' ? 80 : burst ? 20 : event === 'brick' ? 4 : 10;
     if (part) this.snap = 0.4;
     for (let i = 0; i < n && this.pieces.length < 90; i++) {
       this.pieces.push({
@@ -126,6 +127,7 @@ export class RallyFallback {
             c.restore();
           }
           c.rotate(lobby ? 0 : 0.073 * run.yaw);
+          if (!lobby && run.trickArmed) drawTrick(c, run, size);
           if (fleet && run.build) {
             const paint = +run.build.design[0],
               id = spriteIndex(run.route, run.hits, paint);

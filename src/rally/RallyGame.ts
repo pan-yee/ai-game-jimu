@@ -11,11 +11,25 @@ import {
   STOCK,
 } from './Workshop';
 import './rally.css';
-import { nextRoute, readChallengeInput, routeBook, routeText } from './RallyBook';
+import { nextRoute, readDuel, routeBook, routeText } from './RallyBook';
+import { badges, Career, careerPanel } from './Career';
+import { TimeTrial, type GhostFrame } from './TimeTrial';
 import { audioManager as sound } from '../audio/AudioManager';
 import { platformBridge as bridge } from '../systems/PlatformBridge';
-import { challengeHash, parseChallenge, RallyRecords, RallyResult } from './RallyRecords';
-import { clamp, FIT, fitFraction, GATES, LENGTH, lanePart, Part, RallyRun, RunEvent, Side } from './RallyRun';
+import { challengeHash, RallyRecords, RallyResult } from './RallyRecords';
+import {
+  clamp,
+  FIT,
+  fitFraction,
+  GATES,
+  LENGTH,
+  lanePart,
+  Part,
+  RallyRun,
+  RunEvent,
+  Side,
+  TRICK,
+} from './RallyRun';
 import { rallyLogo } from './RallyLogo';
 import { RallyScene } from './RallyScene';
 import { CanvasScene } from './CanvasScene';
@@ -79,7 +93,20 @@ export class RallyGame {
     side: Side | 0;
     dragged: boolean;
   };
-  private challenge = parseChallenge(location.hash);
+  private duel = readDuel(location.hash);
+  private pendingDuel?: ReturnType<typeof readDuel>;
+  private get challenge() {
+    return this.duel?.goal ?? null;
+  }
+  private career = new Career();
+  private tab = 0;
+  private trials = courses.map((_, i) => new TimeTrial(i));
+  private raceGhost: ((time: number) => GhostFrame | null) | null = null;
+  private reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+  private get trial() {
+    const course = this.build?.course;
+    return this.auto || course === undefined ? undefined : this.trials[course];
+  }
   private auto = !this.challenge && new URLSearchParams(location.search).get('rally') === 'auto';
   private workshop = new Workshop();
   private draft = STOCK;
@@ -124,6 +151,8 @@ export class RallyGame {
           this.scene.dispose();
           this.scene = new CanvasScene(mount);
           this.scene.preview(this.preview);
+          this.scene.setBadge(this.build ? this.career.badge : 0);
+          this.scene.setGhost(this.raceGhost?.(this.run.time) ?? null);
           if (this.state === 'lobby') this.home();
           else this.scene.render(this.run, 0, this.state === 'book');
         },
@@ -135,20 +164,20 @@ export class RallyGame {
     }
     this.view.className = 'rally';
     ui.appendChild(this.view);
+    courses.forEach((_, i) => {
+      if (new RallyRecords('manual', undefined, i).best) this.career.importFinish(i);
+    });
     this.home();
     const opts = { signal: this.abort.signal };
     this.view.addEventListener('click', this.click, opts);
     window.addEventListener(
       'hashchange',
       () => {
-        const challenge = parseChallenge(location.hash);
-        if (this.state === 'lobby' && challenge) {
-          this.challenge = challenge;
-
-          this.auto = false;
-          this.records = this.readRecords();
-          this.home();
-        }
+        const duel = readDuel(location.hash);
+        if (!duel && location.hash) return;
+        this.pendingDuel = duel;
+        // Fragment navigation does not reload the game. Never change opponents mid-race.
+        if (this.state !== 'race' && this.state !== 'paused' && this.state !== 'ending') this.home();
       },
       opts,
     );
@@ -169,6 +198,13 @@ export class RallyGame {
     bridge.notifyGameplayStop();
     sound.playBgm('lobby');
     this.state = 'lobby';
+    if (this.pendingDuel !== undefined) {
+      this.duel = this.pendingDuel;
+      this.pendingDuel = undefined;
+      this.auto = false;
+      this.records = this.readRecords();
+    }
+    this.raceGhost = null;
     this.workshop.refresh();
     if (this.records.course !== this.build?.course) this.records = this.readRecords();
     this.run = new RallyRun(undefined, false, this.build);
@@ -176,17 +212,22 @@ export class RallyGame {
     this.scene.preview(this.preview);
     const best = this.records.best;
     const build = this.build;
+    this.scene.setBadge(build ? this.career.badge : 0);
+    const trophy =
+      !this.challenge && !this.auto
+        ? `<button class="rr-best" data-do="career" title="车手生涯、图鉴与好友挑战">${icon('trophy')}生涯 ${this.career.count}/9</button>`
+        : `<button class="rr-best" data-do="book" aria-label="路线册与好友挑战">${icon('trophy')} ${best ? best.score : this.records.playedRoutes.length + '/8'}</button>`;
 
     this.view.innerHTML = `
       <div class="rr-home course-${build?.course ?? 0}">
         <header class="rr-top">
           <span class="rr-brand"><i class="rr-check"></i>积木小队</span>
-          <div class="rr-tools">${!this.challenge ? '<button class="rr-best rr-daily" data-do="daily">' + icon('calendar') + (this.workshop.done ? '已摘星' : '每日挑战') + '</button>' : '<button class="rr-best" data-do="clear">退出挑战</button>'}<button class="rr-best" data-do="book"  title="路线册与好友挑战" aria-label="路线册与好友挑战">${icon('trophy')} ${best ? best.score : this.records.playedRoutes.length + '/8'}</button>
+          <div class="rr-tools">${!this.challenge ? '<button class="rr-best rr-daily" data-do="daily">' + icon('calendar') + (this.workshop.done ? '已摘星' : '每日挑战') + '</button>' : '<button class="rr-best" data-do="clear">退出挑战</button>'}${trophy}
           <button class="rr-circle" data-do="settings" aria-label="音画设置">${icon('settings')}</button></div>
         </header>
         <section class="rr-title">
           ${rallyLogo(!!build)}
-          <p class="${this.challenge || this.auto ? 'mode' : ''}">${this.challenge ? '好友挑战 · ' + this.challenge.score + ' 分' : this.auto ? '自动装配 · 试驾模式' : build?.course === 0 ? '一路拼装，撞碎终点城堡！' : courses[build?.course ?? 0].detail}</p>
+          <p class="${this.challenge || this.auto ? 'mode' : ''}">${this.challenge ? (this.duel?.replay ? '好友幽灵车 · ' + timeText(this.challenge.seconds) : '好友挑战') + ' · ' + this.challenge.score + ' 分' : this.auto ? '自动装配 · 试驾模式' : build?.course === 0 ? '一路拼装，撞碎终点城堡！' : courses[build?.course ?? 0].detail}</p>
           ${this.courseLabel(build?.course)}
         </section>
         <div class="rr-preview" aria-label="试装零件">
@@ -236,12 +277,25 @@ export class RallyGame {
       <button data-do="home" class="rr-link">返回首页</button>
     </section></div>`;
   }
+  private openCareer(course = this.tab) {
+    this.state = 'book';
+    this.resetInput();
+    this.tab = course;
+    this.view.innerHTML = careerPanel(this.career, this.trials[course], course);
+  }
   private start() {
     this.resetInput();
     this.state = 'race';
     this.scene.reset();
     this.workshop.refresh();
     this.run = new RallyRun(this.onEvent, this.auto, this.build);
+    const trial = this.trial;
+    trial?.begin();
+    this.raceGhost = this.duel
+      ? this.duel.replay
+      : this.career.ghost && trial?.fastest
+        ? (time) => trial.ghostAt(time)
+        : null;
     this.records.start(!!this.challenge);
     this.lastTick = performance.now();
     this.view.innerHTML = `
@@ -251,7 +305,8 @@ export class RallyGame {
           <div class="rr-velocity">${icon('drive')}<strong data-stat="velocity">0</strong><small>km/h</small></div>
           <div class="rr-tools"><b class="rr-panel rr-time" data-stat="time">0.0 s</b><button class="rr-circle" data-do="pause" aria-label="暂停">${icon('pause')}</button></div>
         </header>
-        <div class="rr-progress"><div><i data-stat="progress"></i>${GATES.map((g) => `<em style="left:${(g / LENGTH) * 100}%"></em>`).join('')}</div>${icon('flag')}</div>
+        <div class="rr-progress"><div><i data-stat="progress"></i>${GATES.map((g) => `<em style="left:${(g / LENGTH) * 100}%"></em>`).join('')}<span data-stat="rival" hidden></span></div>${icon('flag')}</div>
+        <div class="rr-gap" data-stat="gap" hidden></div>
         <div class="rr-notice" data-stat="notice" aria-live="polite"></div>
         <div class="rr-reward" data-stat="reward" aria-live="polite"></div>
         <div class="rr-combo" data-stat="combo"></div>
@@ -316,6 +371,14 @@ export class RallyGame {
       case 'land':
         sound.playRallyImpact('land');
         break;
+      case 'trick':
+        sound.playGarageSnap();
+        bridge.vibrate('light');
+        break;
+      case 'trickLand':
+        this.reward('特技 +' + TRICK.points + ' · 加速！', 'perfect');
+        sound.playRallyImpact('trick');
+        break;
       case 'sand':
         this.say(
           r.magnet
@@ -374,6 +437,22 @@ export class RallyGame {
     set(h.velocity, String(Math.round(r.speed * 3.6)));
     h.velocity.parentElement!.classList.toggle('boost', !!r.boost);
     h.progress.style.transform = 'scaleX(' + r.d / LENGTH + ')';
+    if (this.raceGhost) {
+      const ghost = this.raceGhost(r.time);
+      this.scene.setGhost(ghost);
+      h.rival.hidden = h.gap.hidden = false;
+      h.rival.style.left = (ghost ? (ghost.d / LENGTH) * 100 : 100) + '%';
+      const delta = ghost ? Math.round(r.d - ghost.d) : 0;
+      const rival = this.challenge ? '好友' : '幽灵车';
+      set(
+        h.gap,
+        !ghost
+          ? rival + '已冲线'
+          : delta === 0
+            ? '与' + rival + '并肩'
+            : (delta > 0 ? '领先' : '落后') + rival + ' ' + Math.abs(delta) + ' m',
+      );
+    }
     const index = r.waitingGate;
     if (r.targetLane !== null) {
       set(h.notice, (r.hits === 2 ? '独轮 · ' : '') + r.guidance);
@@ -385,8 +464,13 @@ export class RallyGame {
       set(h.notice, r.build ? r.guidance : warn ? '躲开红白路障' : r.d > LENGTH - 25 ? '冲向终点！' : '');
     }
     set(h.combo, r.streak >= 3 ? (r.streak % 5 === 0 ? '连收 +50' : '连收 ×' + r.streak) : '');
-    const key = [index, r.route, r.boosts, !r.build && !!r.lane].join('|');
+    const key = [index, r.route, r.boosts, !r.build && !!r.lane, this.trickLabel].join('|');
     if (this.controlsKey !== key) this.updateControls(key, index);
+    if (r.canTrick)
+      h.controls.style.setProperty(
+        '--window',
+        (100 * (TRICK.close - r.offset)) / (TRICK.close - TRICK.open) + '%',
+      );
     if (this.timing && this.marker) {
       const active = r.inWindow && !r.pending;
       const label = r.pending
@@ -419,6 +503,11 @@ export class RallyGame {
     }
   }
 
+  private get trickLabel() {
+    const r = this.run;
+    if (!r.trickName || (!r.trickArmed && r.offset > TRICK.close)) return '';
+    return (r.trickArmed ? '✓ ' : r.canTrick ? '点按' : '准备') + r.trickName;
+  }
   private updateControls(key: string, index: number) {
     const r = this.run,
       h = this.hud;
@@ -447,9 +536,12 @@ export class RallyGame {
       const title = this.auto ? '自动装配' : !r.part ? '点按或拖动变道' : equipment(r.route);
       const button = (side: Side | 0, label: string, arrow: keyof typeof paths) =>
         `<button data-steer="${side}" aria-label="${label}">${icon(arrow)}<span>${label}</span></button>`;
+      const middle = this.trickLabel
+        ? `<button class="rr-trick ${r.trickArmed ? 'done' : ''}" data-do="trick" ${r.canTrick ? '' : 'disabled'}>${this.trickLabel}</button>`
+        : button(0, '中路', 'center');
       h.controls.innerHTML = `<div class="rr-steering">
-        <div class="rr-kit"><span>${title}</span><b>绿门 ${r.boosts}/6</b></div>
-        <div class="rr-drive lanes">${button(-1, '左转', 'back')}${button(0, '中路', 'center')}${button(1, '右转', 'arrow')}</div>
+        <div class="rr-kit"><span>${this.trickLabel ? (r.trickArmed ? '特技已启动' : '点金色键或按空格 · 特技 +100') : title}</span><b>绿门 ${r.boosts}/6</b></div>
+        <div class="rr-drive lanes">${button(-1, '左转', 'back')}${middle}${button(1, '右转', 'arrow')}</div>
       </div>`;
     } else {
       h.controls.innerHTML = `<div class="rr-drive">
@@ -459,7 +551,7 @@ export class RallyGame {
         <button data-steer="1" aria-label="右转">${icon('arrow')}</button>
       </div>`;
     }
-    this.laneButtons = Array.from(h.controls.querySelectorAll('button'));
+    this.laneButtons = Array.from(h.controls.querySelectorAll('button[data-side],button[data-steer]'));
   }
 
   private pause = () => {
@@ -472,7 +564,7 @@ export class RallyGame {
       'beforeend',
       `<div class="rr-overlay">
       <section class="rr-sheet"><i class="rr-check"></i><h2>休息一下</h2>
-      <p>${this.run.build ? '点左、中、右或按 ← ↓ → 变道。指针进入金色区时选零件，拼装后立即加速。三次碰撞会散架。集齐 36 块金砖、通过 4 道绿门，各多得 150 分城堡奖励。' : '左右拖动或按方向键转向，撞上三次路障就会散架。连续收集 5 块金砖加 50 分。'}</p>
+      <p>${this.run.build ? '点左、中、右或按 ← ↓ → 变道，撞三次会散架。' + (this.auto ? '' : '指针进金区时选零件。岔路上点金色键或按空格完成特技，得 100 分并加速。') + '集齐 36 块金砖、通过 4 道绿门，各多得 150 分城堡奖励。' : '左右拖动或按方向键转向，撞上三次路障就会散架。连续收集 5 块金砖加 50 分。'}</p>
       <button class="rr-button primary" data-do="resume">继续比赛 ${icon('arrow')}</button>
       <button class="rr-button dark" data-do="retry">${icon('retry')} 重新出发</button>
       <button class="rr-link" data-do="home">返回首页</button></section></div>`,
@@ -494,6 +586,30 @@ export class RallyGame {
     const prev = this.records.last;
     const discovered = !!r.build && win && !this.records.playedRoutes.includes(r.route);
     const changed = win && this.records.finish(result);
+    const rivalTime = this.duel?.replay ? this.challenge!.seconds : this.trial?.fastest?.seconds;
+    const fastest = win && this.trial?.finish(r);
+    const level = this.career.level;
+    const earned = this.career.finish(r);
+    if (earned) this.scene.setBadge(this.career.badge);
+    const unlock =
+      this.career.level > level
+        ? '解锁' + badges[this.career.level] + '套件'
+        : earned
+          ? '勋章 +' + earned
+          : '';
+    const delta = rivalTime ? Math.round((rivalTime - result.seconds) * 100) : 0;
+    const split = this.duel?.replay
+      ? delta === 0
+        ? '与好友同时冲线'
+        : '比好友' + (delta > 0 ? '快 ' : '慢 ') + timeText(Math.abs(delta) / 100)
+      : fastest
+        ? delta > 0
+          ? '纪录快了 ' + timeText(delta / 100)
+          : '赛道最快纪录'
+        : delta < 0
+          ? '距最快 ' + timeText(-delta / 100)
+          : '';
+    const progress = [unlock, split].filter(Boolean).join(' · ');
     if (!win) this.records.crash(r.d, r.time);
     const daily =
       win && r.build && !this.auto && this.workshop.complete(r.build.course, r.bricks, r.boosts, r.hits);
@@ -506,10 +622,10 @@ export class RallyGame {
     const caption =
       this.challenge && win
         ? result.score > this.challenge.score
-          ? '超越好友！'
+          ? '得分超越好友！'
           : '好友目标 ' + this.challenge.score + ' 分'
         : best
-          ? '刷新个人最佳！'
+          ? '刷新个人最高分！'
           : win
             ? '顺利冲线！'
             : '车身散架了';
@@ -519,13 +635,18 @@ export class RallyGame {
     const tip = r.build
       ? !win
         ? '点赛道左、中、右切换车道，跟着绿色箭头走。'
-        : (daily ? '★ 每日挑战完成！ ' : r.wheels === 1 ? '独轮冲线！ ' : '') +
+        : (daily ? '<span>★ 每日挑战完成！</span>' : r.wheels === 1 ? '独轮冲线！ ' : '') +
           '城堡 +' +
           r.smashed * 150 +
           ' · 绿门 ' +
           r.boosts +
           '/6' +
-          (next ? '<span>再试 ' + equipment(next) + '</span>' : ' · 图鉴集齐！')
+          (this.auto ? '' : ' · 特技 ' + r.tricks + '/3') +
+          (progress
+            ? '<span class="rr-earned">' + progress + '</span>'
+            : next
+              ? '<span>再试 ' + equipment(next) + '</span>'
+              : ' · 图鉴集齐！')
       : win
         ? next
           ? '下一条试试 ' + routeText(next)
@@ -555,30 +676,30 @@ export class RallyGame {
   }
   private loadGoal(clear = false) {
     const input = this.view.querySelector<HTMLInputElement>('#rr-code')!;
-    const goal = clear ? null : readChallengeInput(input.value);
-    if (!clear && !goal) {
+    const duel = clear ? null : readDuel(input.value);
+    if (!clear && !duel) {
       this.view.querySelector<HTMLElement>('.rr-share')!.textContent = '没有识别出挑战码，请检查是否完整。';
       return;
     }
-    this.challenge = goal;
+    this.duel = duel;
 
     this.auto = false;
     this.records = this.readRecords();
     try {
       const url = new URL(location.href);
       url.searchParams.delete('rally');
-      url.hash = goal ? challengeHash(goal) : '';
+      url.hash = duel?.hash ?? '';
       history.replaceState(null, '', url);
     } catch {
       /* Sandboxed preview frames may not permit URL changes. */
     }
     this.home();
   }
-  private async share(result: RallyResult) {
+  private async share(result: RallyResult, replay = this.trial?.exportReplay()) {
     const label = this.view.querySelector<HTMLElement>('.rr-share')!;
     const url = new URL(location.href);
     url.search = '';
-    url.hash = challengeHash(result);
+    url.hash = challengeHash(result) + (replay ? '~' + replay : '');
     const local = url.protocol === 'file:' || ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
     const value = local ? url.hash : url.href;
     if (!local && navigator.share) {
@@ -595,16 +716,21 @@ export class RallyGame {
         if ((error as Error).name === 'AbortError') return;
       }
     }
-    try {
-      await navigator.clipboard.writeText(value);
-      label.textContent = local ? '挑战码已复制，好友可在首页奖杯里粘贴' : '同图挑战链接已复制';
-    } catch {
+    const reveal = (copied: boolean) => {
       const input = document.createElement('input');
       input.value = value;
       input.readOnly = true;
       input.setAttribute('aria-label', '复制同图挑战链接');
-      label.replaceChildren('复制后，在首页奖杯中粘贴', input);
-      input.select();
+      input.addEventListener('click', () => input.select());
+      label.replaceChildren((copied ? '已复制' : '点选复制') + ' · 在生涯 → 好友挑战中粘贴', input);
+      if (!copied) input.select();
+      label.scrollIntoView({ block: 'nearest' });
+    };
+    try {
+      await navigator.clipboard.writeText(value);
+      reveal(true);
+    } catch {
+      reveal(false);
     }
   }
 
@@ -620,6 +746,31 @@ export class RallyGame {
     sound.playUiClick();
     const value = btn.dataset.value || '';
     switch (btn.dataset.do) {
+      case 'career':
+        this.openCareer(this.workshop.build.course);
+        break;
+      case 'tab':
+        this.openCareer(+value);
+        break;
+      case 'shareBest': {
+        const trial = this.trials[this.tab];
+        if (trial.fastest) void this.share(trial.fastest, trial.exportFastest());
+        break;
+      }
+      case 'collection':
+        this.view.innerHTML = routeBook(
+          this.tab === this.records.course ? this.records : new RallyRecords('manual', undefined, this.tab),
+          null,
+        );
+        break;
+      case 'badge':
+      case 'ghost':
+        this.career.toggle(btn.dataset.do === 'ghost' ? 'ghost' : 'equipped');
+        this.openCareer();
+        break;
+      case 'trick':
+        if (this.state === 'race') this.run.trick();
+        break;
       case 'daily':
         this.daily();
         break;
@@ -647,6 +798,7 @@ export class RallyGame {
         this.workshop.save({ ...this.workshop.build, design: this.draft }, true);
         this.home();
         break;
+      case 'raceCourse':
       case 'map':
       case 'previous':
       case 'course':
@@ -656,12 +808,12 @@ export class RallyGame {
         const course =
           op === 'today'
             ? this.workshop.daily.course
-            : op === 'map'
+            : op === 'map' || op === 'raceCourse'
               ? +value
               : (this.workshop.build.course + (op === 'previous' ? courses.length - 1 : 1)) % courses.length;
         this.workshop.save({ ...this.workshop.build, course });
         this.home();
-        if (op === 'today' || op === 'next') this.start();
+        if (op === 'today' || op === 'next' || op === 'raceCourse') this.start();
         break;
       }
       case 'start':
@@ -679,7 +831,7 @@ export class RallyGame {
           <h2>本机试玩记录</h2><p>疯狂造车 · 三张赛道合计 · 仅本机手动模式</p>
           ${this.records.playtest?.lines.map((line) => '<b>' + line + '</b>').join('') ?? ''}
           <p>再开从首次出发计时，包含中途重开。<br>结算时间不含暂停和中途退出。</p>
-          <button class="rr-button primary" data-do="book">返回图鉴</button>
+          <button class="rr-button primary" data-do="${this.challenge || this.auto ? 'book' : 'collection'}">返回图鉴</button>
         </section></div>`;
         break;
       case 'book':
@@ -726,7 +878,8 @@ export class RallyGame {
     }
     if (this.state === 'book') {
       if (e.code === 'Escape') this.home();
-      if (e.code === 'Enter' && e.target instanceof HTMLInputElement) this.loadGoal();
+      if (e.code === 'Enter' && e.target instanceof HTMLInputElement && e.target.id === 'rr-code')
+        this.loadGoal();
       return;
     }
     if (
@@ -742,6 +895,11 @@ export class RallyGame {
         if (this.state === 'paused') this.resume();
         else this.pause();
       }
+      return;
+    }
+    if (e.code === 'Space' && this.state === 'race' && this.run.trickName) {
+      e.preventDefault();
+      if (!e.repeat) this.run.trick();
       return;
     }
     if (e.code === 'Space' || e.code === 'Enter') {
@@ -839,7 +997,8 @@ export class RallyGame {
   private tick = (now: number) => {
     this.frame = requestAnimationFrame(this.tick);
     if (this.state === 'paused' || this.state === 'book' || document.hidden) return;
-    const dt = clamp((now - this.lastTick) / 1000, 0, 0.15);
+    let dt = clamp((now - this.lastTick) / 1000, 0, 0.15);
+    if (this.run.smashed && this.run.smashAge < 0.2 && !this.reduced?.matches) dt *= 0.38;
     this.lastTick = now;
     if (this.state === 'race') {
       const dir =
@@ -848,10 +1007,11 @@ export class RallyGame {
           Number(this.pressed.has('ArrowLeft') || this.pressed.has('KeyA'));
       if (dir && !this.run.build) this.nudge(dir < 0 ? -1 : 1);
       this.run.advance(dt);
+      this.trial?.record(this.run);
       this.renderHud();
       if (this.run.over) {
         sound.stopDrive();
-        this.ending = this.run.build ? (this.run.finished ? 0.62 : 0.78) : 0;
+        this.ending = this.run.build ? (this.run.finished ? 0.62 : 1) : 0;
         this.state = 'ending';
         this.resetInput();
       } else sound.updateDrive(this.run.speed, !!this.run.boost, this.run.air, this.run.yaw);

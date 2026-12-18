@@ -1,5 +1,6 @@
 import { combinations, moduleAt, equipment, carName, courses } from './Workshop';
-import { parseChallenge, RallyRecords, RallyResult } from './RallyRecords';
+import { challengeHash, parseChallenge, RallyRecords, RallyResult } from './RallyRecords';
+import { readReplay } from './TimeTrial';
 
 export const routes = combinations;
 export const routeText = (route: string) =>
@@ -10,8 +11,19 @@ export const routeText = (route: string) =>
 
 // Only well-formed challenges enter the game. Never render the pasted text as HTML.
 export function readChallengeInput(text: string): RallyResult | null {
+  return readDuel(text)?.goal ?? null;
+}
+
+export function readDuel(text: string) {
   const trimmed = text.trim();
-  return parseChallenge(trimmed.includes('#') ? trimmed.slice(trimmed.indexOf('#')) : trimmed);
+  const hash = trimmed.includes('#') ? trimmed.slice(trimmed.indexOf('#')) : trimmed;
+  if (hash.length > 1160) return null;
+  const [head, code, extra] = hash.split('~');
+  const goal = parseChallenge(head);
+  if (!goal || extra !== undefined) return null;
+  const replay = code ? readReplay(code, goal) : null;
+  if (code !== undefined && !replay) return null;
+  return { goal, replay, hash: challengeHash(goal) + (code ? '~' + code : '') };
 }
 
 export function nextRoute(visited: string[], current: string) {

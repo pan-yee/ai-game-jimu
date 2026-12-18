@@ -9,7 +9,7 @@ import {
   stack,
   STOCK,
 } from '../rally/Workshop';
-import { FIT, fitFraction, GATES, LENGTH, Part, RallyRun, Side, lanePart } from '../rally/RallyRun';
+import { FIT, fitFraction, GATES, LENGTH, Part, RallyRun, Side, lanePart, TRICK } from '../rally/RallyRun';
 import { RallyRecords, RallyResult } from '../rally/RallyRecords';
 import { routes, routeText, nextRoute } from '../rally/RallyBook';
 import { RallyPaint, ink, aqua, sun, cream } from './RallyPaint';
@@ -322,6 +322,21 @@ export class RallyHud extends RallyPaint {
         this.icon(side < 0 ? 'back' : 'arrow', x, by, 31 * u);
         this.hit(x, by, 62 * u, 54 * u, () => this.action.steer(side));
       }
+      if (r.canTrick || r.trickArmed) {
+        const armed = r.trickArmed;
+        const width = 172 * u;
+        const fraction = armed ? r.trickProgress : (TRICK.close - r.offset) / (TRICK.close - TRICK.open);
+        const label = armed
+          ? (fraction ? r.trickName + '中' : '准备' + r.trickName)
+          : '点按' + r.trickName + ' +' + TRICK.points;
+        this.face(mid, by, width, 48 * u, armed ? 'blue' : 'gold');
+        this.text(label, mid, by - 6 * u, 16, ink, 0, width - 14 * u);
+        this.rect(mid, by + 9 * u, 138 * u, 6 * u, ink);
+        this.rect(mid - (1 - fraction) * 67 * u, by + 9 * u, fraction * 134 * u, 3 * u, '#fff');
+        // Consume repeat taps here so they never become a steering command.
+        this.hit(mid, by, width, 52 * u, () => r.trick());
+        return;
+      }
       this.badge(mid, by, 144 * u, 43 * u, '#fffef4', ink, 12);
       if (r.part && !r.build) this.icon(r.part, mid - 51 * u, by - 8 * u, 16 * u, ink);
       this.text(
@@ -366,12 +381,15 @@ export class RallyHud extends RallyPaint {
     return { mx, my, sw, u };
   }
 
-  pause(age: number) {
+  pause(age: number, hasTricks: boolean) {
     const { mx, my, sw, u } = this.sheet(age, 264, 404);
     this.checkers(mx - 78 * u, my - 97 * u, 20 * u);
     this.text('休息一下', mx + 14 * u, my - 98 * u, 28, ink);
     this.text('左右拖动转向，撞上三次路障就会散架。', mx, my - 60 * u, 14, '#466181', 0, sw - 28 * u);
-    this.text('连续收集 5 块金砖加 50 分。', mx, my - 37 * u, 14, '#466181');
+    this.text(
+      hasTricks ? '连收 5 块金砖 +50，点金色特技键 +' + TRICK.points + '。' : '连续收集 5 块金砖加 50 分。',
+      mx, my - 37 * u, 14, '#466181', 0, sw - 28 * u,
+    );
     this.button('继续比赛', mx, my + 5 * u, sw - 65 * u, 43 * u, this.action.resume, 'gold', 18, 'arrow');
     this.button('重新出发', mx, my + 57 * u, sw - 65 * u, 40 * u, this.action.start, 'dark', 16);
     this.text('返回首页', mx, my + 103 * u, 14, ink);
@@ -434,8 +452,9 @@ export class RallyHud extends RallyPaint {
       '探索路线 ' +
       this.records.playedRoutes.length +
       '/8' +
+      (run.tricks ? ' · 特技 ' + run.tricks + ' 次' : '') +
       (win && previous ? '   比上局 ' + (diff >= 0 ? '+' : '') + diff + ' 分' : '');
-    this.text(info, mx, my + 26 * u, 12, '#466181');
+    this.text(info, mx, my + 26 * u, 12, '#466181', 0, sw - 20 * u);
     const tip = run.build
       ? !win
         ? '点左、中、右穿过绿门，避开红白条纹。'

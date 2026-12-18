@@ -1,6 +1,6 @@
 import { Workshop, equipment } from '../rally/Workshop';
 import { challengeHash, parseChallenge, RallyRecords, RallyResult } from '../rally/RallyRecords';
-import { RallyRun, RunEvent, Side, Part } from '../rally/RallyRun';
+import { RallyRun, RunEvent, Side, Part, TRICK } from '../rally/RallyRun';
 import { RallyHud } from './RallyHud';
 import { audioManager as sound } from '../audio/AudioManager';
 import { SaveManager, saveManager } from '../systems/SaveManager';
@@ -378,7 +378,8 @@ export function startMiniRally(pm: Platform) {
         if (!settings.sfxVolume || !api.createWebAudioContext) pm.vibrateShort();
         break;
       case 'jump':
-        say(
+        if (run.trickArmed) say(run.trickName + '！');
+        else say(
           !run.build || run.currentTerrain === 0
             ? '飞越断桥！'
             : run.wings && run.currentTerrain === 1
@@ -388,10 +389,19 @@ export function startMiniRally(pm: Platform) {
         fx(() => sound.playSpringBoing());
         break;
       case 'land':
-        fx(() => sound.playGarageSnap());
+        if (!run.trickArmed) fx(() => sound.playGarageSnap());
+        break;
+      case 'trick':
+        say(run.trickName + '就绪！', 0.9);
+        break;
+      case 'trickLand':
+        say('特技成功 +' + TRICK.points + ' · 加速！');
+        fx(() => sound.playPerfectParry());
+        if (!settings.sfxVolume || !api.createWebAudioContext) pm.vibrateShort();
         break;
       case 'sand':
-        say(
+        if (run.trickArmed) say(run.trickName + '！');
+        else say(
           run.magnet
             ? '磁铁启动 · 自动吸附'
             : run.float
@@ -560,7 +570,7 @@ export function startMiniRally(pm: Platform) {
         hud.result(age, run, previous, newBest, challenge);
         break;
       case 'paused':
-        hud.pause(age);
+        hud.pause(age, !!run.build);
         break;
       case 'settings':
         options();

@@ -1,5 +1,31 @@
 import { paints, moduleAt } from './Workshop';
 import { CASTLE, BRIDGE, GATES, LENGTH, Part, RallyRun, sideOfSpring } from './RallyRun';
+import { roadX } from './Road';
+import type { GhostFrame } from './TimeTrial';
+
+// Called at the car's screen-space pivot, for both procedural and atlas cars.
+// The ground shadow and the player's actual lane never turn with the trick.
+export function drawTrick(c: CanvasRenderingContext2D, run: RallyRun, size: number) {
+  const p = run.trickProgress;
+  if (!p) return;
+  const phase = p * Math.PI * 2;
+  const lift = Math.sin(p * Math.PI);
+  const air = run.part === 'spring';
+  const spin = (run.currentTerrain === 1 ? -1 : 1) * phase * p * (3 - 2 * p);
+  const drift = Math.sin(phase) * lift;
+  const angle = air ? spin : 0.86 * drift;
+  // A short trail picks out the arc in the air, or the outside tyre on the road.
+  const tint = air ? '#ffe633' : ['#ffcf75', '#64f5ff', '#e9a4ff'][run.currentTerrain];
+  for (let i = 0; i < 8; i++) {
+    const a = angle - Math.sign(spin) * i * 0.25;
+    const x = air ? Math.cos(a) * 1.86 : -drift * (1.2 + i * 0.095);
+    const y = air ? Math.sin(a) * 1.86 : 0.7 + i * 0.16;
+    const d = size * lift * (0.24 - i * 0.022);
+    c.fillStyle = i % 3 ? tint : '#fff';
+    c.fillRect(size * x - d / 2, size * y - d / 2, d, d);
+  }
+  c.rotate(angle);
+}
 
 // Projection for hosts without an offscreen WebGL2 context. All positions, pickup
 // heights and lane choices still come from the same simulation as the 3D scene.
@@ -14,6 +40,9 @@ export function drawTrack(
   clock = 0,
   omitCar = false,
   studio = false,
+  reducedMotion = false,
+  ghost: GhostFrame | null = null,
+  badge = 0,
 ) {
   const fitted = lobby
     ? preview
@@ -29,6 +58,8 @@ export function drawTrack(
   const center = lobby && w > h ? w * 0.68 : w / 2;
   const base = Math.min(w / 16, h / 10);
   const scale = (d: number) => (base * 12) / (12 + d);
+  const origin = roadX(run.d, run.build?.course);
+  const axis = (z: number) => center + (roadX(run.d + z, run.build?.course) - origin) * scale(z);
   const screenY = (d: number) => horizon + (h * 0.53 * 12) / (12 + d);
   const rect = (color: string, x: number, y: number, width: number, height: number) => {
     c.fillStyle = color;
@@ -56,7 +87,7 @@ export function drawTrack(
     const z = 14 * i - run.d;
     const s = scale(z),
       side = i % 2 ? 1 : -1;
-    const x = center + side * 12 * s,
+    const x = axis(z) + side * 12 * s,
       y = screenY(z);
     rect('#aaf5eb', x, y, 8 * s, 1.25 * s);
     rect('#ea9c34', x, y - 0.42 * s, 7.1 * s, 1.4 * s);
@@ -84,6 +115,7 @@ export function drawTrack(
   }
   for (let d = Math.floor(run.d) + 66; d >= run.d - 5; d--) {
     const z = d - run.d;
+    const center = axis(z);
     const unit = scale(z);
     const y0 = screenY(z),
       y1 = screenY(z + 1),
@@ -134,15 +166,9 @@ export function drawTrack(
     for (let i = -6; i <= 6; i++)
       for (let j = 0; j < (Math.abs(i) > 3 ? 7 : 4); j++) {
         const id = (i + 7) * 31 + 7 * j;
-        const x = center + s * (i + Math.sin(id) * t * 6);
+        const x = axis(CASTLE - run.d) + s * (i + Math.sin(id) * t * 6);
         const y = screenY(CASTLE - run.d) - s * (j * 0.75 + (6 + 3 * Math.cos(id)) * t - 9.8 * t * t);
-        rect(
-          j === 3 || j === 0 ? '#ffcb12' : (i + j) % 2 ? '#0566de' : '#149bff',
-          x,
-          y,
-          s * 0.98,
-          s * 0.74,
-        );
+        rect(j === 3 || j === 0 ? '#ffcb12' : (i + j) % 2 ? '#0566de' : '#149bff', x, y, s * 0.98, s * 0.74);
         rect('#fff9', x, y - s * 0.29, s * 0.82, s * 0.09);
       }
   }
@@ -151,7 +177,7 @@ export function drawTrack(
       z = item.d - run.d;
     if (item.used || z < -2 || z > 41) continue;
     const s = scale(z),
-      x = center + item.x * s,
+      x = axis(z) + item.x * s,
       y = screenY(z) - item.y * s * 0.6;
     if (item.kind === 'brick') {
       rect('#dc7508', x, y, s * 0.96, s * 0.7);
@@ -175,6 +201,7 @@ export function drawTrack(
   for (let i = run.route.length; i < GATES.length; i++) {
     const z = GATES[i] - run.d;
     if (z < 0 || z > 42) continue;
+    const center = axis(z);
     const s = scale(z),
       y = screenY(z) - 1.35 * s;
     const x = sideOfSpring(i) * 3.5 * s;
@@ -200,6 +227,27 @@ export function drawTrack(
     rect('#108bff', center - x, y, 1.91 * s, 1.93 * s);
     rect('#90f6ff', center - x, y, 1.02 * s, 1.02 * s);
   }
+  if (ghost && !lobby && !run.over && ghost.d < LENGTH) {
+    const z = ghost.d - run.d;
+    const dist = Math.hypot(ghost.x - run.x, z, ghost.air - run.air);
+    if (z > -1.5 && z < 44 && dist > 1.4) {
+      const s = scale(z);
+      c.save();
+      c.globalAlpha = Math.min(0.55, (dist - 1.4) * 0.23, (z + 1.5) * 0.4);
+      c.translate(axis(z) + ghost.x * s, screenY(z) - ghost.air * s * 0.65);
+      c.rotate(ghost.yaw * 0.14);
+      c.scale(s, s);
+      rect('#0089ff', 0, 0, 2.1, 2.32);
+      rect('#b6ffff', 0, -0.32, 1.85, 1.17);
+      rect('#03408a', 0, -0.38, 1.63, 0.8);
+      if (ghost.route[1] === 'S') rect('#5fe8ff', 0, -0.3, 5.5, 0.52);
+      for (const side of [-1, 1]) {
+        rect('#03408a', side * 1.1, 0.52, 0.59, 1.13);
+        rect('#66ffff', side * 0.62, 0.73, 0.42, 0.23);
+      }
+      c.restore();
+    }
+  }
   const size = lobby ? Math.min(w / 10, h / 7) : base;
   const x = center + run.x * base,
     y = (lobby ? (studio && w <= h ? 0.26 : 0.51) : 0.71) * h;
@@ -216,6 +264,7 @@ export function drawTrack(
   c.save();
   c.translate(x, y - run.air * base * 0.65 + Math.sin(clock * 4) * size * 0.035);
   c.rotate(lobby ? angle : 0.14 * run.yaw);
+  if (!lobby && !reducedMotion && run.trickArmed) drawTrick(c, run, size);
   c.scale(size, size);
   if (run.wings) {
     rect('#182446', 0, -0.28, 5.8, 0.65);
@@ -278,6 +327,15 @@ export function drawTrack(
       rect('#b858ff', side * 0.46, 0.37, 0.32, 0.79);
       rect('#fff', side * 0.46, 0.01, 0.33, 0.27);
     }
+  }
+  if (badge) {
+    const metal = ['', '#fa9758', '#d5eeff', '#ffd10c'][badge];
+    for (const side of [-1, 1])
+      for (let i = 0; i < badge; i++)
+        rect(metal, side * (0.45 - i * 0.08), -1.02 + i * 0.13, 0.58 - i * 0.12, 0.09);
+    rect('#0b2041', 0, -0.97, 0.48, 0.48);
+    rect(metal, 0, -0.97, 0.36, 0.36);
+    if (badge === 3) rect('#ff3351', 0, -0.97, 0.19, 0.19);
   }
   c.restore();
 }

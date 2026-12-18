@@ -108,7 +108,7 @@ test('impact envelopes are finite and short, with no playback when suspended or 
   clock.state = 'running';
   sound.updateDrive(0, false, 0, 0);
   assert.equal(clock.sources.length, 0);
-  for (const kind of ['land', 'hit', 'boost', 'smash']) {
+  for (const kind of ['land', 'hit', 'boost', 'smash', 'trick']) {
     const start = clock.sources.length;
     sound.playRallyImpact(kind);
     const voices = clock.sources.slice(start);
@@ -116,7 +116,8 @@ test('impact envelopes are finite and short, with no playback when suspended or 
     for (const voice of voices) {
       assert.ok(voice.stopAt > voice.startAt && voice.stopAt < 0.5);
       assert.ok(voice.frequency.start > 0 && voice.frequency.end > 0);
-      assert.equal(voice.frequency.start < voice.frequency.end, kind === 'boost');
+      if (kind === 'trick') assert.ok(voice.frequency.start <= voice.frequency.end);
+      else assert.equal(voice.frequency.start < voice.frequency.end, kind === 'boost');
       assert.ok(voice.next.gain.peak < 0.5 && voice.next.gain.end <= 0.001);
     }
   }

@@ -53,24 +53,41 @@ class Pieces {
     this.add(new THREE.LatheGeometry(path, segments), paint, [0, 0, 0], [0, 0, -Math.PI / 2]);
   }
 
-  bake() {
-    const merged = mergeGeometries(this.pieces);
-    this.pieces.forEach((g) => g.dispose());
-    this.pieces.length = 0;
+  bake(...sections: Pieces[]) {
+    const all = [this, ...sections];
+    const merged = mergeGeometries(this.pieces.concat(...sections.map((section) => section.pieces)));
+    // A single material still renders the whole body in one call. Keep its seams
+    // so a crash can release the same painted panels without rebuilding them.
+    let start = 0;
+    for (const section of all) {
+      const end = start + section.pieces.reduce((n, g) => n + g.attributes.position.count, 0);
+      if (sections.length) merged.addGroup(start, end - start);
+      section.pieces.forEach((g) => g.dispose());
+      section.pieces.length = 0;
+      start = end;
+    }
     return merged;
   }
 }
 
 function buildShell(RED = parseInt(paints[0].slice(1), 16)) {
-  const p = new Pieces();
+  const frame = new Pieces(),
+    cabin = new Pieces(),
+    top = new Pieces(),
+    spoiler = new Pieces();
+  const doors = [new Pieces(), new Pieces()];
+  const bumpers = [new Pieces(), new Pieces()];
+  const fenders = Array.from({ length: 4 }, () => new Pieces());
+  let p = frame;
   const shade = new THREE.Color(RED).multiplyScalar(0.53).getHex();
   p.box(INK, [0, 0.39, 0], [1.29, 0.23, 3.02], 0.055);
   p.box(shade, [0, 0.65, 0], [1.34, 0.41, 3.02], 0.055);
   p.box(RED, [0, 0.89, 0], [1.46, 0.25, 3.02], 0.06);
-  p.box(INK, [0, 1.24, -0.13], [1.45, 0.46, 1.27], 0.045);
-  p.box(RED, [0, 1.535, -0.13], [1.54, 0.16, 1.46], 0.058);
+  cabin.box(INK, [0, 1.24, -0.13], [1.45, 0.46, 1.27], 0.045);
+  top.box(RED, [0, 1.535, -0.13], [1.54, 0.16, 1.46], 0.058);
 
   for (const s of [-1, 1]) {
+    p = cabin;
     // All four bands lie parallel to the glass, including the white reflection.
     const rake: XYZ = [-0.34 * s, 0, 0];
     const z = -0.13 + s * 0.715;
@@ -91,6 +108,7 @@ function buildShell(RED = parseInt(paints[0].slice(1), 16)) {
     p.box(INK, [s * 0.748, 1.235, -0.005], [0.038, 0.425, 0.1]);
 
     // Door panels, side mirrors and raised fender plates.
+    p = doors[s > 0 ? 1 : 0];
     p.box(RED, [s * 0.788, 0.697, 0], [0.33, 0.608, 0.84], 0.045);
     p.box(IVORY, [s * 0.955, 0.728, 0], [0.024, 0.334, 0.44], 0, [-0.13, 0, 0]);
     p.box(INK, [s * 0.973, 0.828, 0], [0.016, 0.058, 0.194]);
@@ -101,26 +119,29 @@ function buildShell(RED = parseInt(paints[0].slice(1), 16)) {
     p.box(RED, [s * 0.892, 1.127, -0.533], [0.29, 0.15, 0.15], 0.055);
     p.box(CHROME, [s * 0.93, 1.128, -0.457], [0.175, 0.081, 0.02]);
     for (const end of [-1, 1]) {
+      p = fenders[(end > 0 ? 2 : 0) + (s > 0 ? 1 : 0)];
       p.box(RED, [s * 0.85, 1.012, end * AXLE], [0.465, 0.122, 1.06], 0.042);
       for (const dz of [-0.28, 0, 0.28]) p.disc(RED, [s * 0.93, 1.104, end * AXLE + dz], 0.095, 0.074);
     }
 
     // Double racing stripes from the bonnet to the rear wing.
-    p.box(IVORY, [s * 0.145, 1.017, -1.23], [0.181, 0.012, 0.52]);
-    p.box(IVORY, [s * 0.145, 1.617, -0.13], [0.181, 0.009, 1.383]);
-    p.box(IVORY, [s * 0.145, 1.017, 1.12], [0.181, 0.012, 0.734]);
-    for (const offset of [-0.446, 0, 0.446]) p.disc(RED, [s * 0.59, 1.648, offset - 0.13], 0.104, 0.08);
-    p.disc(RED, [s * 0.43, 1.047, -1.275], 0.112, 0.085);
+    frame.box(IVORY, [s * 0.145, 1.017, -1.23], [0.181, 0.012, 0.52]);
+    top.box(IVORY, [s * 0.145, 1.617, -0.13], [0.181, 0.009, 1.383]);
+    frame.box(IVORY, [s * 0.145, 1.017, 1.12], [0.181, 0.012, 0.734]);
+    for (const offset of [-0.446, 0, 0.446]) top.disc(RED, [s * 0.59, 1.648, offset - 0.13], 0.104, 0.08);
+    frame.disc(RED, [s * 0.43, 1.047, -1.275], 0.112, 0.085);
 
+    p = spoiler;
     p.box(INK, [s * 0.564, 1.104, 1.207], [0.125, 0.24, 0.26]);
     p.box(shade, [s * 0.942, 1.25, 1.297], [0.112, 0.263, 0.457], 0.031);
     p.box(IVORY, [s * 0.145, 1.303, 1.283], [0.181, 0.012, 0.366]);
     p.box(INK, [s * 0.693, 1.239, 1.496], [0.376, 0.09, 0.044]);
   }
-  p.box(RED, [0, 1.237, 1.283], [1.85, 0.12, 0.416], 0.034);
-  p.box(0xff6533, [0, 1.24, 1.48], [0.905, 0.053, 0.047]);
+  spoiler.box(RED, [0, 1.237, 1.283], [1.85, 0.12, 0.416], 0.034);
+  spoiler.box(0xff6533, [0, 1.24, 1.48], [0.905, 0.053, 0.047]);
 
   // Star inset on the studded roof.
+  p = top;
   p.disc(GOLD, [0, 1.63, -0.13], 0.453, 0.022, 'y', 30);
   p.disc(INK, [0, 1.646, -0.13], 0.4, 0.014, 'y', 30);
   const star = new THREE.CircleGeometry(0.368, 10, Math.PI / 2);
@@ -130,6 +151,7 @@ function buildShell(RED = parseInt(paints[0].slice(1), 16)) {
 
   // Recessed light clusters, bumper, skid plate and twin pipes.
   for (const side of [-1, 1]) {
+    p = bumpers[side > 0 ? 1 : 0];
     p.box(INK, [0, 0.737, side * 1.507], [1.403, 0.317, 0.067], 0.03);
     p.box(SLATE, [0, 0.472, side * 1.518], [1.6, 0.2, 0.17], 0.046);
     p.box(INK, [0, 0.343, side * 1.51], [1.37, 0.124, 0.189], 0.028);
@@ -146,10 +168,11 @@ function buildShell(RED = parseInt(paints[0].slice(1), 16)) {
       p.box(0xffa312, [s * 0.606, 0.743, side * 1.589], [0.078, 0.164, 0.021]);
       if (side < 0) p.box(GOLD, [s * 0.574, 0.462, -1.607], [0.253, 0.043, 0.024]);
     }
-    p.disc(CHROME, [side * 0.549, 0.36, 1.565], 0.113, 0.237, 'z');
-    p.disc(INK, [side * 0.549, 0.36, 1.687], 0.082, 0.016, 'z');
+    bumpers[1].disc(CHROME, [side * 0.549, 0.36, 1.565], 0.113, 0.237, 'z');
+    bumpers[1].disc(INK, [side * 0.549, 0.36, 1.687], 0.082, 0.016, 'z');
   }
-  return p.bake();
+  // Fenders follow wheel order. Lost wheels release the panels above them.
+  return frame.bake(cabin, top, ...doors, ...bumpers, spoiler, ...fenders);
 }
 
 // One continuous V lug with sloped shoulders, visible from both chase and side views.
@@ -215,8 +238,9 @@ function buildWheel(big: boolean) {
 }
 
 function buildSprings() {
-  const p = new Pieces();
+  const pair = [new Pieces(), new Pieces()];
   for (const s of [-1, 1]) {
+    const p = pair[s > 0 ? 1 : 0];
     // Rear shocks extend beyond the mudguards so the coils read from the chase camera.
     const x = s * 1.184;
     const path = Array.from({ length: 65 }, (_, i) => {
@@ -233,12 +257,13 @@ function buildSprings() {
     }
     p.disc(LEMON, [x, 1.447, AXLE], 0.151, 0.12);
   }
-  return p.bake();
+  return pair[0].bake(pair[1]);
 }
 
 function attachment(kind: 'wing' | 'float' | 'turbo' | 'magnet') {
-  const p = new Pieces();
+  const pair = [new Pieces(), new Pieces()];
   for (const s of [-1, 1]) {
+    const p = pair[s > 0 ? 1 : 0];
     if (kind === 'wing') {
       p.box(INK, [s * 1.61, 0, 0], [2.94, 0.14, 1.02], 0.05, [0, -s * 0.24, s * 0.08]);
       p.box(LEMON, [s * 1.61, 0.085, 0], [2.88, 0.13, 0.94], 0.05, [0, -s * 0.24, s * 0.08]);
@@ -271,8 +296,8 @@ function attachment(kind: 'wing' | 'float' | 'turbo' | 'magnet') {
       p.disc(ICE, [s * 0.49, 2.16, 1.43], 0.12, 0.08);
     }
   }
-  if (kind === 'magnet') p.box(0x7018d1, [0, 1.19, 1.43], [1.35, 0.34, 0.37], 0.06);
-  return p.bake();
+  if (kind === 'magnet') pair[0].box(0x7018d1, [0, 1.19, 1.43], [1.35, 0.34, 0.37], 0.06);
+  return pair[0].bake(pair[1]);
 }
 function roof(design: string) {
   const p = new Pieces();
@@ -288,6 +313,48 @@ function roof(design: string) {
     }
   }
   return p.bake();
+}
+
+// The medallion clips to the bonnet studs. Each metal earns another pair of
+// feathers on the spoiler, outboard of the magnet and above the turbine ports.
+function awardKit(level: number) {
+  const [metal, edge, shade, stone] = [
+    [0xe48542, 0xffca87, 0x7d3522, 0xffedb3],
+    [0xcbe6ff, 0xffffff, 0x557cae, 0x19dafa],
+    [0xffb00b, 0xffed76, 0xb35400, 0xee1148],
+  ][level - 1];
+  const p = new Pieces(),
+    tail = [new Pieces(), new Pieces()];
+  p.box(shade, [0, 1.07, -1.315], [1.12, 0.078, 0.232], 0.028);
+  p.box(metal, [0, 1.122, -1.315], [1.15, 0.065, 0.226], 0.022);
+  p.disc(shade, [0, 1.192, -1.397], 0.233, 0.114, 'z', 8);
+  p.disc(metal, [0, 1.192, -1.46], 0.21, 0.059, 'z', 8);
+  p.disc(INK, [0, 1.192, -1.498], 0.157, 0.039, 'z', 8);
+  p.box(stone, [0, 1.192, -1.531], [0.15, 0.15, 0.05], 0.012, [0, 0, Math.PI / 4]);
+  if (level === 3) {
+    p.box(metal, [0, 1.426, -1.405], [0.12, 0.18, 0.131], 0.01, [0, 0, Math.PI / 4]);
+    p.disc(edge, [0, 1.474, -1.414], 0.057, 0.077);
+  }
+  for (const s of [-1, 1]) {
+    const rake: XYZ = [0, 0, s * 0.32];
+    p.box(metal, [s * 0.383, 1.22, -1.332], [0.429, 0.095, 0.14], 0, rake);
+    p.box(edge, [s * 0.402, 1.257, -1.334], [0.402, 0.027, 0.148], 0, rake);
+    if (level === 3)
+      p.box(metal, [s * 0.144, 1.378, -1.405], [0.083, 0.17, 0.129], 0, [0, 0, -s * 0.5]);
+    p.box(metal, [s * 0.576, 0.484, -1.629], [0.34, 0.114, 0.06], 0.019);
+    const fin = tail[s > 0 ? 1 : 0];
+    fin.box(metal, [s * 0.712, 1.319, 1.301], [0.363, 0.068, 0.367], 0.014);
+    fin.box(shade, [s * 0.929, 1.34, 1.411], [0.157, 0.277, 0.277], 0.027);
+    fin.disc(stone, [s * 0.929, 1.394, 1.557], 0.059, 0.037, 'z', 6);
+    for (let i = 0; i < level; i++) {
+      const x = s * (1.095 + i * 0.044);
+      const y = 1.318 + i * 0.137;
+      const length = 0.38 + i * 0.122;
+      fin.box(metal, [x, y, 1.408], [length, 0.11, 0.145], 0, rake);
+      fin.box(edge, [x, y + 0.054, 1.408], [length, 0.026, 0.148], 0, rake);
+    }
+  }
+  return p.bake(...tail);
 }
 
 export class RallyCar {
@@ -314,6 +381,8 @@ export class RallyCar {
   private turbo = new THREE.Mesh(attachment('turbo'), this.plastic);
   private magnet = new THREE.Mesh(attachment('magnet'), this.plastic);
   private custom = new THREE.Mesh(new THREE.BufferGeometry(), this.plastic);
+  private badge?: THREE.Mesh;
+  private badgeLevel = 0;
   private design = STOCK;
   private wheelCount = 4;
   private snapTime = 1;
@@ -322,6 +391,45 @@ export class RallyCar {
   // The jets share the transform of the part they emerge from, including suspension travel.
   get exhaustMount() {
     return this.turbo.visible ? this.turbo : this.shell;
+  }
+
+  setBadge(level: number): void {
+    const next = Number.isInteger(level) && level >= 1 && level <= 3 ? level : 0;
+    if (next === this.badgeLevel) return;
+    this.badgeLevel = next;
+    this.badge?.removeFromParent();
+    this.badge?.geometry.dispose();
+    this.badge = next ? new THREE.Mesh(awardKit(next), this.plastic) : undefined;
+    if (this.badge) this.shell.add(this.badge);
+  }
+
+  private panels(wheels: number) {
+    // The last surviving wheel moves to the centreline.
+    return wheels ? this.shell.geometry.groups.length - 4 + (wheels === 1 ? 0 : wheels) : 0;
+  }
+
+  // Called before sync(). Hand out the exact previous world poses, including
+  // suspension travel, steering, current paint, custom roof and fitted modules.
+  lostParts(
+    run: RallyRun,
+    emit: (mesh: THREE.Mesh, wheel: boolean, panel?: { start: number; count: number }) => void,
+  ) {
+    if (!run.build || run.wheels >= this.wheelCount) return;
+    this.root.updateWorldMatrix(true, true);
+    for (let i = run.wheels; i < this.wheelCount; i++) emit(this.wheels[i], true);
+    for (let i = this.panels(run.wheels); i < this.panels(this.wheelCount); i++)
+      emit(this.shell, false, this.shell.geometry.groups[i]);
+    if (!run.crashed) return;
+    const modules = [
+      this.suspension, this.springs, this.wing, this.floats,
+      this.turbo, this.magnet, this.custom, this.badge,
+    ];
+    for (const part of modules) {
+      if (!part?.visible) continue;
+      if (part.geometry.groups.length) {
+        for (const group of part.geometry.groups) emit(part, false, group);
+      } else emit(part, false);
+    }
   }
 
   configure(value: string) {
@@ -342,6 +450,8 @@ export class RallyCar {
       this.route = route;
     }
     this.wheelCount = modern ? run.wheels : 4;
+    const visible = this.panels(this.wheelCount);
+    this.shell.geometry.setDrawRange(0, this.shell.geometry.groups[visible]?.start ?? Infinity);
     this.wing.visible = modern && run.wings;
     this.floats.visible = modern && run.float;
     this.turbo.visible = modern && run.turbine;
@@ -364,8 +474,9 @@ export class RallyCar {
   private span = 0.76;
 
   constructor() {
-    const p = new Pieces();
+    const axles = [new Pieces(), new Pieces()];
     for (const z of [-AXLE, AXLE]) {
+      const p = axles[z > 0 ? 1 : 0];
       p.disc(SLATE, [0, 0.071, z], 0.072, 1.952, 'x');
       p.disc(INK, [0, 0.071, z], 0.147, 0.334, 'x');
       for (const s of [-1, 1]) {
@@ -375,7 +486,7 @@ export class RallyCar {
         for (const h of [0.281, 0.534]) p.disc(GOLD, [s * 0.561, h, z], 0.168, 0.128);
       }
     }
-    this.suspension = new THREE.Mesh(p.bake(), this.plastic);
+    this.suspension = new THREE.Mesh(axles[0].bake(axles[1]), this.plastic);
     this.wheels.forEach((w) => (w.rotation.order = 'YXZ'));
     this.wing.position.y = 1.44;
     this.shell.add(this.custom, this.turbo, this.magnet, this.wing);
@@ -459,6 +570,7 @@ export class RallyCar {
   }
 
   dispose(): void {
+    this.setBadge(0);
     this.root.removeFromParent();
     this.root.clear();
     for (const g of [

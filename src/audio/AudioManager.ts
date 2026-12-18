@@ -210,7 +210,7 @@ export class AudioManager {
     this._drive = undefined;
   }
 
-  public playRallyImpact(kind: 'land' | 'hit' | 'boost' | 'smash'): void {
+  public playRallyImpact(kind: 'land' | 'hit' | 'boost' | 'smash' | 'trick'): void {
     const ctx = this._ctx;
     if (!ctx || ctx.state !== 'running' || this._sfxVolume <= 0.001) return;
     const mix = this._rallyMix ??= makeRallyMix(ctx, this._sfxVolume);
@@ -243,6 +243,11 @@ export class AudioManager {
       case 'boost':
         tone(0, 166, 660, 0.14, 0.27);
         tone(0.068, 330, 990, 0.088, 0.29);
+        break;
+      case 'trick':
+        tone(0, 330, 659, 0.11, 0.16);
+        tone(0.075, 494, 988, 0.085, 0.19);
+        tone(0.15, 1319, 1319, 0.075, 0.28);
         break;
       case 'smash':
         tone(0, 220, 48, 0.4, 0.43);

@@ -605,6 +605,12 @@
   width: 100%;
   user-select: all;
   padding: 8px;
+  margin-top: 4px;
+  border: 2px solid var(--ink);
+  border-radius: 9px;
+  color: var(--ink);
+  background: white;
+  font: 12px monospace;
 }
 @keyframes rr-in {
   from {
@@ -1513,5 +1519,207 @@
   }
   .rally .rr-part {
     max-width: 31vw;
+  }
+}
+.rr-progress [data-stat='rival'] {
+  position: absolute;
+  bottom: calc(100% + 1px);
+  transform: translateX(-50%);
+  border: 7px solid transparent;
+  border-top: 10px solid #47fffb;
+  border-bottom: none;
+  filter: drop-shadow(0 2px 1px #023e6f);
+}
+.rr-gap {
+  position: absolute;
+  left: var(--pad);
+  top: calc(var(--top) + 117px);
+  background: #10274ceb;
+  color: #6ffff0;
+  border-radius: 8px;
+  padding: 5px 9px;
+  font-size: clamp(12px, 1.8vmin, 17px);
+  pointer-events: none;
+}
+.rally .lanes .rr-trick {
+  flex: 1.35;
+  position: relative;
+  font-size: clamp(13px, 2.25vmin, 21px);
+  white-space: nowrap;
+  color: #412708;
+  --edge: #d37103;
+  background: linear-gradient(#fff47c, #ffc21b);
+  outline: 3px solid #fff;
+  border-color: #793e00;
+}
+.rr-trick:enabled::after {
+  content: '';
+  position: absolute;
+  left: 9%;
+  bottom: 12%;
+  width: calc(var(--window, 100%) * 0.82);
+  height: 4px;
+  background: #974700;
+  border-radius: 4px;
+}
+.rally .lanes .rr-trick:disabled {
+  color: #ffeb73;
+  background: #142e52;
+  --edge: #10274c;
+  outline: 0;
+  border-color: #ffde61;
+}
+.rally .lanes .rr-trick.done {
+  background: #054556;
+  border-color: #54fde1;
+  color: #54fde1;
+}
+.rr-sheet .rr-earned {
+  font-weight: 900;
+  color: #007669;
+}
+.rr-sheet.rr-career {
+  gap: 10px;
+  padding: 20px;
+  width: min(100%, 422px);
+  font-size: 15px;
+}
+.rr-career .rr-row {
+  justify-content: space-between;
+  gap: 5px;
+}
+.rr-career h2 {
+  font-size: 26px;
+}
+.rr-medal {
+  width: 100%;
+  padding: 13px;
+  border-radius: 14px;
+  background: linear-gradient(120deg, #122646 20%, #195386);
+  color: white;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  text-align: left;
+}
+.rr-medal b {
+  color: #ffdc32;
+  font-size: 19px;
+}
+.rr-medal small {
+  display: block;
+  margin-top: 3px;
+}
+.rr-career button:not(.rr-button, .rr-link) {
+  min-height: 36px;
+  padding: 0 0.65em;
+  background: #fff;
+  color: #173155;
+  font-size: 0.92em;
+  border-radius: 10px;
+  border: 2px solid #173155;
+  white-space: nowrap;
+}
+.rr-career nav button {
+  flex: 1;
+}
+.rr-career nav [aria-pressed='true'] {
+  background: var(--ink);
+  color: white;
+}
+.rr-career .rr-ghost-switch[aria-pressed='true'] {
+  background: #7fffea;
+}
+.rr-medal.tier-1 [aria-pressed='true'] {
+  background: #ffa96d;
+}
+.rr-medal.tier-2 [aria-pressed='true'] {
+  background: #c0e1ff;
+}
+.rr-medal.tier-3 [aria-pressed='true'] {
+  background: var(--sun);
+}
+.rr-career ol,
+.rr-career ul {
+  width: 100%;
+  text-align: left;
+  font-size: 0.92em;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.rr-career ul {
+  border-bottom: 2px dashed #d7c491;
+  padding-bottom: 8px;
+}
+.rr-career li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 3px 1px;
+  color: #465976;
+}
+.rr-career li.won {
+  color: #006556;
+}
+.rr-career li i {
+  font-style: normal;
+  text-align: center;
+  width: 1.65em;
+  line-height: 1.65;
+  border-radius: 7px;
+  background: #e6ebf2;
+}
+.rr-career li.won i,
+.rr-career ol li:first-child i {
+  background: #ffde51;
+  color: #814000;
+}
+.rr-career li b {
+  color: #10274c;
+  text-align: right;
+  min-width: 4.4em;
+}
+.rr-career li span {
+  margin-left: auto;
+  font-weight: 600;
+}
+.rr-career .rr-button {
+  font-size: clamp(16px, 4.8vw, 20px);
+}
+.rr-career .rr-career-links {
+  justify-content: space-around;
+}
+.rr-career [data-do='shareBest'] {
+  color: #006556;
+}
+@media (max-width: 890px) {
+  .rr-gap {
+    top: calc(var(--top) + 180px);
+    left: auto;
+    right: var(--pad);
+  }
+}
+@media (max-height: 535px) and (orientation: landscape) {
+  .rr-gap {
+    top: calc(var(--top) + 84px);
+    left: var(--pad);
+    right: auto;
+  }
+  .rally .lanes .rr-trick {
+    max-width: 140px;
+  }
+}
+@media (max-width: 400px), (max-height: 640px) {
+  .rr-sheet.rr-career {
+    font-size: 13px;
+    gap: 7px;
+    padding: 13px 10px;
+  }
+  .rr-career li {
+    gap: 4px;
+  }
+  .rr-medal {
+    padding: 9px;
   }
 }

@@ -1,5 +1,6 @@
 import { drawTrack } from './CanvasTrack';
 import type { Part, RallyRun } from './RallyRun';
+import type { GhostFrame } from './TimeTrial';
 
 // The DOM controls, scoring and records are shared with the WebGL renderer.
 export class CanvasScene {
@@ -10,6 +11,9 @@ export class CanvasScene {
   private part: Part = 'wide';
   private angle = 0;
   private clock = 0;
+  private rival: GhostFrame | null = null;
+  private badge = 0;
+  private motion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
 
   constructor(private mount: HTMLElement) {
     this.canvas.setAttribute('aria-hidden', 'true');
@@ -33,6 +37,13 @@ export class CanvasScene {
   }
   reset() {
     this.angle = 0;
+    this.rival = null;
+  }
+  setGhost(frame: GhostFrame | null) {
+    this.rival = frame;
+  }
+  setBadge(level: number) {
+    this.badge = level;
   }
   // The canvas track renders current part, boost, collision and jump state directly.
   effect() {}
@@ -49,6 +60,9 @@ export class CanvasScene {
       this.clock,
       false,
       studio,
+      this.motion?.matches,
+      this.rival,
+      this.badge,
     );
   }
   dispose() {

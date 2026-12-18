@@ -1,8 +1,8 @@
 import * as THREE from 'three';
+import { roadX, SCENERY_SPAN as SECTION, VENTS } from './Road';
 
 const SEA = -3;
 const SHORE = -1.28;
-const SECTION = 80;
 const TAU = Math.PI * 2;
 const WHITE = 0xfff8e4;
 const RED = 0xf43d32;
@@ -93,6 +93,7 @@ type Piece = { matrix: THREE.Matrix4; color: number };
 // Keep one instance buffer per mould per section. Only sections near the car
 // need to be drawn. No per-frame rebuilding, even on a full-course restart.
 class Scenery {
+  constructor(private readonly course?: number) {}
   private readonly parts: Record<ShapeName, Piece[]> = {
     block: [],
     lit: [],
@@ -231,6 +232,7 @@ class Scenery {
   }
 
   lighthouse(x: number, z: number, scale = 1) {
+    x += roadX(-z, this.course);
     this.beach(x, z, 6 + scale * 3);
     const put = this.model(x, z, scale);
     put('round', 0xe6ab57, 0.5, 0.032, -0.32, 5.68, 0.04, 5);
@@ -290,6 +292,7 @@ class Scenery {
   }
 
   boat(x: number, z: number, tint: number) {
+    x += roadX(-z, this.course);
     this.put('round', 0x82f3f1, x, SEA, z, 5.54, 0.1, 2.61);
     this.put('block', tint, x, SEA + 0.38, z, 4.31, 0.74, 1.55);
     this.put('block', WHITE, x, SEA + 0.8, z, 4.62, 0.26, 1.76);
@@ -371,6 +374,7 @@ class Scenery {
   }
 
   private crystals(x: number, z: number, h: number) {
+    x += roadX(-z, this.course);
     for (const s of [-1, 0, 1]) {
       const height = h * (s ? 0.68 : 1);
       const tilt = -0.24 * s;
@@ -406,11 +410,13 @@ class Scenery {
 
   glacier(start: number, side: number) {
     const colony = (x: number, z: number) => {
+      x += roadX(-z, this.course);
       this.floe(x, z, 9);
       this.penguin(x + 1.23, z - 0.35, 1.33);
       this.penguin(x - 1.55, z + 0.79, 0.85);
     };
     const forest = (x: number, z: number) => {
+      x += roadX(-z, this.course);
       this.floe(x, z, 10);
       this.fir(x - 1.7, z - 0.58, 1.24);
       this.fir(x + 1.78, z + 1.21, 0.89);
@@ -433,6 +439,7 @@ class Scenery {
   // Match each tier to the taper of the slope mould, then lay staggered
   // channels of molten rock down the sides.
   private volcano(x: number, z: number, scale: number) {
+    x += roadX(-z, this.course);
     const put = this.model(x, z, scale);
     this.put('round', 0xff9220, x, SEA + 0.04, z, scale * 18.4, 0.1, scale * 18.4);
     this.put('round', 0x442646, x, (SHORE + SEA) / 2, z, scale * 15, SHORE - SEA, scale * 15);
@@ -508,6 +515,7 @@ class Scenery {
   }
 
   private basalt(x: number, z: number, h: number) {
+    x += roadX(-z, this.course);
     for (let i = -1; i <= 1; i++) {
       const height = h * (i ? 0.67 : 1);
       const cx = x + i * 1.7,
@@ -526,10 +534,9 @@ class Scenery {
       this.volcano(13.1, 47.6, 0.72);
     } else {
       this.basalt(side * 12, -start - 10, 5.1);
-      this.volcano(-side * 18, -start - 24, 1.08);
+      for (const v of VENTS) this.volcano(side * v.x, -start - v.distance, v.scale);
       this.basalt(side * 13, -start - 35, 7.2);
       this.basalt(-side * 12, -start - 47, 4);
-      this.volcano(side * 15.7, -start - 58, 0.79);
       this.basalt(-side * 13, -start - 73, 6.3);
     }
   }
@@ -569,9 +576,10 @@ class Scenery {
   coast(start: number, side: number) {
     const bay = (sign: number, distance: number, tint: number) => {
       const z = -start - distance;
-      this.beach(sign * 13.8, z, 8.5);
-      this.palm(sign * 12.8, z - 1.48, -0.61 * sign, 5.25);
-      this.parasol(sign * 14.7, z + 0.74, tint);
+      const center = roadX(-z, this.course);
+      this.beach(center + sign * 13.8, z, 8.5);
+      this.palm(center + sign * 12.8, z - 1.48, -0.61 * sign, 5.25);
+      this.parasol(center + sign * 14.7, z + 0.74, tint);
     };
     // The garage view looks back at the islands behind the starting line.
     if (start < 0) {
@@ -586,9 +594,10 @@ class Scenery {
       this.lighthouse(side * 13.6, -start - 31, side > 0 ? 1 : 0.77);
       this.boat(-side * 16, -start - 31, 0x1593ef);
       bay(side, 47, 0x148ceb);
-      this.beach(-side * 14, -start - 54, 8.3);
-      this.palm(-side * 13, -start - 54, 0.8 * side, 4.4);
-      this.palm(-side * 15.4, -start - 55.8, -0.62 * side, 5.76);
+      const center = roadX(start + 54, this.course);
+      this.beach(center - side * 14, -start - 54, 8.3);
+      this.palm(center - side * 13, -start - 54, 0.8 * side, 4.4);
+      this.palm(center - side * 15.4, -start - 55.8, -0.62 * side, 5.76);
       this.boat(side * 12, -start - 69, RED);
     }
   }
@@ -602,18 +611,20 @@ export class Islands {
   private readonly shapes = makeShapes();
   private readonly sections: THREE.Group[] = [];
   private readonly sea: ReturnType<typeof makeSea>;
-  private biome = -1;
+  private course: number | undefined = -1;
 
   constructor(private readonly length: number) {
     this.sea = makeSea(length);
     this.root.add(this.sea);
   }
 
-  private assemble(biome: number): void {
+  private assemble(course?: number): void {
     this.clearSections();
-    this.biome = this.sea.material.uniforms.biome.value = biome;
+    this.course = course;
+    const biome = course ?? 0;
+    this.sea.material.uniforms.biome.value = biome;
     for (let start = -SECTION; start < this.length + SECTION; start += SECTION) {
-      const scenery = new Scenery();
+      const scenery = new Scenery(course);
       const side = start % (SECTION * 2) === 0 ? 1 : -1;
       if (biome === 1) scenery.glacier(start, side);
       else if (biome === 2) scenery.canyon(start, side);
@@ -638,8 +649,8 @@ export class Islands {
     }
   }
 
-  update(distance: number, time: number, biome = 0): void {
-    if (this.biome !== biome) this.assemble(biome);
+  update(distance: number, time: number, course?: number): void {
+    if (this.course !== course) this.assemble(course);
     this.sea.material.uniforms.clock.value = time;
     for (let i = 0; i < this.sections.length; i++) {
       const start = (i - 1) * SECTION;
