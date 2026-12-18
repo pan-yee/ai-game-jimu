@@ -8,6 +8,8 @@ const root = path.resolve(__dirname, '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const distDir = path.join(root, 'dist');
 const outDir = path.join(root, 'release', 'taptap-h5');
+const innerDirName = `block-squad-h5-${pkg.version}`;
+const innerDir = path.join(outDir, innerDirName);
 const zipPath = path.join(root, 'release', `taptap-h5-${pkg.version}.zip`);
 
 if (!fs.existsSync(distDir)) {
@@ -15,34 +17,14 @@ if (!fs.existsSync(distDir)) {
 }
 
 fs.rmSync(outDir, { recursive: true, force: true });
-fs.mkdirSync(path.dirname(zipPath), { recursive: true });
-fs.cpSync(distDir, outDir, {
+fs.mkdirSync(innerDir, { recursive: true });
+fs.cpSync(distDir, innerDir, {
   recursive: true,
-  filter: (src) => !src.endsWith('.audio.json'),
-});
-
-const gameJson = {
-  deviceOrientation: 'landscape',
-  showStatusBar: false,
-  networkTimeout: {
-    request: 30000,
-    connectSocket: 30000,
-    uploadFile: 30000,
-    downloadFile: 30000,
+  filter: (src) => {
+    const base = path.basename(src);
+    return !base.endsWith('.audio.json') && base !== '.nojekyll' && base !== '_headers';
   },
-};
-
-const tapManifest = {
-  name: '积木小队',
-  short_name: '积木小队',
-  version: pkg.version,
-  orientation: 'landscape',
-  minPlatformVersion: '2.4.0',
-  entry: 'index.html',
-};
-
-fs.writeFileSync(path.join(outDir, 'game.json'), JSON.stringify(gameJson, null, 2) + '\n', 'utf8');
-fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify(tapManifest, null, 2) + '\n', 'utf8');
+});
 
 if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath);
 execFileSync(
