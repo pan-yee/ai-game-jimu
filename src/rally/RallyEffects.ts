@@ -11,6 +11,7 @@ export function makeSky() {
         horizon: { value: new T.Color() },
         zenith: { value: new T.Color() },
         ice: { value: 0 },
+        night: { value: 0 },
         clock: { value: 0 },
       },
       side: T.BackSide,
@@ -24,13 +25,29 @@ export function makeSky() {
       fragmentShader: `
       varying vec3 ray;
       uniform vec3 horizon, zenith;
-      uniform float ice, clock;
+      uniform float ice, night, clock;
       void main() {
         vec3 r = normalize(ray);
         float h = max(r.y, 0.);
         vec3 sky = mix(horizon, zenith, 1. - exp(-h * 6.5));
         float glow = max(dot(r, normalize(vec3(.36, .18, -.92))), 0.);
-        sky += vec3(1., .8, .4) * (.26 * pow(glow, 26.) + .48 * smoothstep(.9974, .9977, glow));
+        if (night > .5) {
+          // Fixed stars on a cube projection, independent of the chase camera's position.
+          vec2 field = vec2(abs(r.x) > abs(r.z) ? r.z : r.x, r.y) * 45. / max(.1, max(abs(r.x), abs(r.z)));
+          vec2 cell = floor(field);
+          vec2 seed = fract(sin(vec2(dot(cell, vec2(39.7, 13.8)), dot(cell, vec2(15.1, 92.6)))) * 4375.1);
+          float star = 1. - smoothstep(.015, .093, length(fract(field) - (.16 + seed * .68)));
+          sky += vec3(.69,.95,1.) * star * step(.71, seed.y) * smoothstep(.01,.12,h);
+          if (night > 1.5) {
+            float ribbon = h - .13 - .19 * sin(r.x * 4. + r.z + .14 * clock);
+            sky += vec3(.22,.014,.32) * exp(-abs(ribbon) * 16.);
+            sky += vec3(.01,.16,.24) * exp(-abs(ribbon - .09) * 24.);
+          } else {
+            sky += vec3(.6,.91,1.) * (.3 * pow(glow, 96.) + .83 * smoothstep(.998,.9985,glow));
+          }
+        } else {
+          sky += vec3(1., .8, .4) * (.26 * pow(glow, 26.) + .48 * smoothstep(.9974, .9977, glow));
+        }
         if (ice > .5) {
           float phase = r.x * 7. + r.z * 3. + clock * .29;
           float band = h - .18 - .052 * sin(phase) - .021 * sin(2.7 * phase);

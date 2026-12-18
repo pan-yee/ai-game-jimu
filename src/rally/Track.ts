@@ -2,6 +2,7 @@ import * as T from 'three';
 import { courses } from './Workshop';
 import { CASTLE, BRIDGE, GATES, LENGTH, Part, RallyRun, sideOfSpring } from './RallyRun';
 import { roadX, roadYaw, SCENERY_SPAN, VENTS } from './Road';
+import { tourWorld } from './TourWorlds';
 
 const red = 0xef3946,
   white = 0xfffefa,
@@ -85,14 +86,20 @@ export class Track {
   private spin = new T.Quaternion();
   private angles = new T.Euler();
   private peg = new T.Vector3();
+  private readonly theme: ReturnType<typeof tourWorld>;
+  private readonly pickupShadow: number;
 
-  constructor(readonly course?: number) {
+  constructor(readonly course?: number, readonly world?: number) {
+    this.theme = tourWorld(world);
+    this.pickupShadow = this.theme
+      ? paint.setHex(this.theme.road[1]).multiplyScalar(0.64).getHex()
+      : course === 2 ? 0x493456 : course === 1 ? 0x80c4dc : 0xc1a771;
     for (let start = -12; start < LENGTH + 16; start += 30) this.section(start);
     this.root.add(this.pad);
     // A finer mould for the close-up rim only. Keep the 12-sided stud mould on the road.
     const stand = new Batch(this.pad, this.podium, this.mat, 8);
-    const accent = [yellow, 0x28deff, 0xff671c][course ?? 0];
-    const top = [0xffec99, 0xc9f8ff, 0xffbd64][course ?? 0];
+    const accent = this.theme?.rail ?? [yellow, 0x28deff, 0xff671c][course ?? 0];
+    const top = this.theme?.road[0] ?? [0xffec99, 0xc9f8ff, 0xffbd64][course ?? 0];
     stand.put(0, 0.095, 0, 6.35, 0.19, 6.35, navy);
     stand.put(0, 0.2, 0, 6.22, 0.08, 6.22, accent);
     stand.put(0, 0.28, 0, 6.16, 0.09, 6.16, navy);
@@ -125,11 +132,11 @@ export class Track {
     const boxes = new Batch(g, this.box, this.mat, 620);
     const dots = new Batch(g, this.disc, this.mat, 520);
     const biome = this.course ?? 0;
-    const road = courses[biome].road;
-    const trim = [blue, 0x3041ac, 0x341e54][biome];
-    const rail = [red, 0x1468d6, 0xff581e][biome];
-    const inset = [0xd4ceb8, 0x7bc9e7, 0x463856][biome];
-    const laneMark = [white, 0x498ec7, 0xffdb93][biome];
+    const road = this.theme?.road ?? courses[biome].road;
+    const trim = this.theme?.castle[0] ?? [blue, 0x3041ac, 0x341e54][biome];
+    const rail = this.theme?.rail ?? [red, 0x1468d6, 0xff581e][biome];
+    const inset = this.theme?.road[1] ?? [0xd4ceb8, 0x7bc9e7, 0x463856][biome];
+    const laneMark = this.theme?.mark ?? [white, 0x498ec7, 0xffdb93][biome];
     for (let d = start; d < start + 30; d += 2) {
       const mid = d + 1;
       const from = roadX(d, this.course);
@@ -218,7 +225,7 @@ export class Track {
     }
   }
 
-  update(run: RallyRun, time: number, showroom: boolean) {
+  update(run: RallyRun, time: number, showroom: boolean, reduced = false) {
     if (!run.smashed) this.impactX = undefined;
     for (const g of this.sections) {
       const d = g.userData.start - run.d;
@@ -231,8 +238,8 @@ export class Track {
     b.mesh.count = c.mesh.count = light.mesh.count = 0;
     if (!showroom) {
       if (run.build) {
-        this.landmarks(run.d, time);
-        if (run.d > CASTLE - 64) this.castle(run, time);
+        this.landmarks(run.d, reduced ? 0 : time);
+        if (run.d > CASTLE - 64) this.castle(run, time, reduced);
       }
       for (const item of run.items) {
         if (item.d > run.d + 54) break;
@@ -274,6 +281,21 @@ export class Track {
   // Reuse the same three instance buffers as the collectibles. These landmarks
   // stay on the shores or above the camera, clear of all three driving lanes.
   private landmarks(distance: number, time: number) {
+    const world = this.world;
+    if (world !== undefined && world !== 0 && world !== 1 && world !== 3) {
+      // Small drifting pieces at the shoulders keep the road and pickup trail clear.
+      const tint = world === 4 ? 0xffc0d4 : world === 6 ? 0xe5ff79 : this.theme!.mark;
+      const rise = world === 6 || world === 7;
+      const start = Math.floor(distance / 3);
+      for (let i = start; i < start + 24; i++) {
+        const d = i * 3;
+        const u = (i * 0.618 + time * 0.23) % 1;
+        const x = roadX(d, this.course) + (i % 2 ? 1 : -1) * (9 + Math.sin(u * 6.28 + i));
+        const size = (world === 4 ? 0.27 : 0.17) * Math.sin(Math.PI * u);
+        this.gleam.put(x, (rise ? u : 1 - u) * 7, d, size, size * 0.6, size, tint, u * 7, u * 12);
+      }
+      return;
+    }
     for (let start = 0; start < LENGTH; start += SCENERY_SPAN) {
       if (start + SCENERY_SPAN < distance - 16 || start > distance + 80) continue;
       const sign = start % (2 * SCENERY_SPAN) ? -1 : 1;
@@ -372,8 +394,7 @@ export class Track {
     const y = height + 0.84 + 0.115 * Math.sin(phase);
     const angle = Math.sin(phase * 0.72) * 0.6;
     if (!height) {
-      const shadow = this.course === 2 ? 0x493456 : this.course === 1 ? 0x80c4dc : 0xc1a771;
-      this.studs.put(x, 0.044, d, 1.25, 0.018, 0.74, shadow);
+      this.studs.put(x, 0.044, d, 1.25, 0.018, 0.74, this.pickupShadow);
     }
     this.props.put(x, y, d, 1.09, 0.48, 0.61, 0xf47c00, angle);
     this.props.put(x, y + 0.063, d, 1.1, 0.3, 0.62, 0xffc400, angle);
@@ -498,18 +519,31 @@ export class Track {
   }
   // The shock travels out from the actual strike point, detaching the closest
   // bricks first. Lock the impact position so steering cannot redirect debris.
-  private castle(run: RallyRun, time: number) {
+  private castle(run: RallyRun, time: number, reduced: boolean) {
     const age = run.smashAge;
-    if (age >= 1.8) return;
+    const lifetime = reduced ? 0.23 : 1.8;
+    if (age >= lifetime) return;
     if (run.smashed) this.impactX ??= run.x;
     const strike = this.impactX ?? run.x;
-    const scale = Math.min(1, (1.8 - age) / 0.32);
-    const v = (run.smashed + 2) * 1.65;
-    const theme = [
+    const scale = Math.min(1, (lifetime - age) / (reduced ? lifetime : 0.32));
+    const v = (run.smashed + 2) * 1.78 - run.hits * 0.44;
+    const theme = this.theme?.castle ?? [
       [0x1468db, 0x0e9cfc],
       [0x673ecc, 0x23bbef],
       [0xae1e44, 0xff6622],
     ][run.build!.course];
+    if (!reduced && run.smashed && age < 0.38) {
+      // A ring of hot pieces skims the road, expanding from the struck lane.
+      const r = 1 + age * (12 + v);
+      const width = (1 - age / 0.38) * 0.23;
+      for (let i = 0; i < 28; i++) {
+        const a = (i / 28) * Math.PI * 2;
+        const x = strike + Math.sin(a) * r;
+        if (Math.abs(x) > 6.55) continue;
+        this.gleam.put(x, 0.16, CASTLE + Math.cos(a) * r, r * 0.17, width, width,
+          i % 2 ? white : run.hits ? 0xff812a : 0xffea56, -a);
+      }
+    }
     for (let col = -6; col <= 6; col++) {
       const side = Math.abs(col);
       const tower = side >= 4;
@@ -517,19 +551,31 @@ export class Track {
         if (row === (tower ? 7 : 4) && col % 2 !== 0) continue;
         const id = (col + 7) * 31 + row * 7;
         const angle = Math.sin(id * 4.72);
-        const t = Math.max(0, age - Math.hypot(col - strike, row * 0.76) * 0.017);
+        const radius = Math.hypot(col - strike, row * 0.76);
+        const t = reduced ? 0 : Math.max(0, age - radius * 0.017);
         const band = row === 3 || row === 6 || row === 0;
         const gate = side < 2 && row < 3;
         const slit = tower && side === 5 && (row === 5 || row === 4);
         const depth = (tower ? 1.86 : gate ? 0.89 : 1.24) + (band ? 0.26 : 0);
-        const x = col + ((col > strike ? 1 : -1) * 0.94 + angle * 0.34) * v * t;
-        const y = 0.42 + row * 0.83 + (3.2 + v * (0.56 + 0.46 * Math.cos(id))) * t - 9.8 * t * t;
-        const d = CASTLE + 1.15 - depth / 2 + (0.62 + Math.sin(id * 7) * 0.88) * v * t;
-        if (y < -0.5) continue;
+        // Resolve the first deck contact analytically so the bounce and damping
+        // are independent of frame rate, including slow motion at the gate.
+        const vx = ((col > strike ? 1 : -1) * 0.88 + angle * 0.4) * v;
+        const vy = 2.6 + v * (0.59 + 0.42 * Math.cos(id));
+        const vz = (0.44 + Math.sin(id * 7) * 0.58 + 1.2 / (1 + radius)) * v;
+        const fall = Math.sqrt(vy * vy + 39.2 * row * 0.83);
+        const first = (vy + fall) / 19.6;
+        const bounce = t > first && Math.abs(col + vx * first) < 6.65 ? t - first : 0;
+        const travel = t - 0.56 * bounce;
+        const x = col + vx * travel;
+        const y = 0.42 + (bounce ? Math.max(0, bounce * (fall * 0.36 - 9.8 * bounce))
+          : row * 0.83 + (vy - 9.8 * t) * t);
+        const d = CASTLE + 1.15 - depth / 2 + vz * travel;
+        if (y < -2.5 || (bounce && Math.abs(x) > 7.1)) continue;
         const tint = slit || gate ? navy : band ? yellow : theme[(col + row + 8) % 2];
-        const yaw = angle * t * 5,
-          pitch = Math.cos(id) * t * 7,
-          roll = t * Math.sin(id) * 6;
+        const spin = travel * (0.6 + v * 0.07);
+        const yaw = angle * spin * 5,
+          pitch = Math.cos(id) * spin * 7,
+          roll = spin * Math.sin(id) * 6;
         this.props.put(x, y, d, 0.985 * scale, 0.81 * scale, depth * scale, tint, yaw, roll, pitch);
         // Studs are children of each tumbling brick, not a second cloud of particles.
         this.spin.setFromEuler(this.angles.set(pitch, yaw, roll));
@@ -548,7 +594,7 @@ export class Track {
             pitch,
           );
         }
-        if (!t) {
+        if (!t && !age) {
           if (gate) {
             // A rising chevron marks the breakable gate.
             for (const s of [-1, 1]) {
@@ -563,13 +609,13 @@ export class Track {
       }
     }
     for (const s of [-1, 1]) {
-      const t = Math.max(0, age - Math.hypot(s * 5 - strike, 5.32) * 0.017);
+      const t = reduced ? 0 : Math.max(0, age - Math.hypot(s * 5 - strike, 5.32) * 0.017);
       const x = s * (5 + v * t);
       const y = 7.2 + (v - 8.3 * t) * t;
       const d = CASTLE + t * v;
       this.props.put(x, y, d, 0.12 * scale, 2.9 * scale, 0.12 * scale, navy);
       for (let i = 0; i < 5; i++) {
-        const flutter = 0.12 * Math.sin(time * 6 - i * 0.85);
+        const flutter = reduced ? 0 : 0.12 * Math.sin(time * 6 - i * 0.85);
         this.props.put(
           x + (0.22 + i * 0.36) * scale,
           y + (0.9 + flutter) * scale,

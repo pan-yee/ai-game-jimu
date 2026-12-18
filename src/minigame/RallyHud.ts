@@ -14,6 +14,15 @@ import { RallyRecords, RallyResult } from '../rally/RallyRecords';
 import type { Lane, Pad } from '../rally/RaceTouch';
 import { routes, routeText, nextRoute } from '../rally/RallyBook';
 import { RallyPaint, ink, aqua, sun, cream } from './RallyPaint';
+import {
+  chassisNames,
+  goalProgress,
+  moduleHints,
+  moduleNames,
+  stages,
+  type TourStage,
+} from '../rally/TourStages';
+import { chapter } from '../rally/TourSeason';
 
 const captions = ['珊瑚浅湾', '灯塔岬角', '日光码头'];
 const partName = (part: Part) => (part === 'spring' ? '弹簧' : '宽胎');
@@ -27,6 +36,8 @@ export type View = {
   toolsRight: number;
 };
 export type Actions = {
+  tour: () => void;
+  replay: () => void;
   changePart: (part: Part) => void;
   showBook: () => void;
   stats: () => void;
@@ -59,7 +70,7 @@ export class RallyHud extends RallyPaint {
     super(c);
   }
 
-  home(preview: Part, clock: number, challenge: RallyResult | null, has3d: boolean) {
+  home(preview: Part, clock: number, challenge: RallyResult | null, has3d: boolean, next: number) {
     const { w, h, left, right, top, bottom, toolsRight } = this.view;
     const u = this.u,
       c = this.c,
@@ -88,12 +99,7 @@ export class RallyHud extends RallyPaint {
     this.badge(bookX, y, bookW, 36 * u);
     this.icon('trophy', bookX - (short ? 0 : room < 285 ? 29 * u : 38 * u), y, 20 * u, sun);
     if (!short)
-      this.text(
-        '路线 ' + this.records.playedRoutes.length + ' / 8',
-        bookX + 11 * u,
-        y,
-        room < 285 ? 12 : 14,
-      );
+      this.text('路线 ' + this.records.playedRoutes.length + ' / 8', bookX + 11 * u, y, room < 285 ? 12 : 14);
     this.hit(bookX, y, bookW, 40 * u, this.action.showBook);
     this.badge(settingsX, y, 36 * u, 36 * u);
     this.icon('settings', settingsX, y, 20 * u);
@@ -149,18 +155,34 @@ export class RallyHud extends RallyPaint {
     const startY = by - (tall ? 68 : 52) * u;
     const btnW = Math.min(wide ? avail * 0.43 : avail * 0.97, wide ? 224 : 340) * u;
     const pulse = 1 + 0.016 * Math.sin(clock * 3.3);
-    this.button(
-      challenge ? '接受挑战' : '开始飞驰',
-      x,
-      startY,
-      btnW * pulse,
-      height,
-      this.action.start,
-      'gold',
-      tall ? 23 : 19,
-      'arrow',
-    );
     const dx = btnW * 0.256;
+    if (challenge) {
+      this.button(
+        '接受挑战',
+        x,
+        startY,
+        btnW * pulse,
+        height,
+        this.action.start,
+        'gold',
+        tall ? 23 : 19,
+        'arrow',
+      );
+    } else {
+      const door = btnW * 0.478;
+      const tx = x - dx;
+      this.face(tx, startY, door * pulse, height, 'gold');
+      this.text('巡回赛', tx, startY - (tall ? 10 : 8) * u, tall ? 21 : 16, ink);
+      this.text(
+        '第 ' + next + ' / ' + stages.length + ' 关',
+        tx,
+        startY + (tall ? 10 : 8) * u,
+        tall ? 13 : 11,
+        ink,
+      );
+      this.hit(tx, startY, door, height, this.action.tour);
+      this.button('开始飞驰', x + dx, startY, door, height, this.action.start, 'blue', tall ? 19 : 16);
+    }
     this.button(
       challenge ? '退出挑战' : '造车台',
       x - dx,
@@ -203,7 +225,7 @@ export class RallyHud extends RallyPaint {
     }
   }
 
-  race(r: RallyRun, notice: string, noticeAge: number, pulse: number, held: Lane | null) {
+  race(r: RallyRun, notice: string, noticeAge: number, pulse: number, held: Lane | null, eventStatus = '') {
     const { left, top, bottom, right, toolsRight } = this.view;
     const u = this.u,
       mid = (left + right) / 2,
@@ -258,10 +280,20 @@ export class RallyHud extends RallyPaint {
     this.icon('flag', px + pw / 2 + 14 * u, py + u, 19 * u, ink);
     this.icon('flag', px + pw / 2 + 14 * u, py - u, 17 * u, sun);
     const warn = (r.offset > 44 && r.offset < 58) || (r.offset > 70 && r.offset < 80);
+    const main =
+      eventStatus ||
+      (r.stage && !r.over
+        ? chapter(r.stage) +
+          ' · ' +
+          r.stage.goals[0] +
+          (r.stage.targets[0].kind === 'finish' ? '' : '  ' + goalProgress(r.stage, r, 0))
+        : '');
     const msg =
       r.targetLane !== null
         ? r.guidance
-        : notice || (r.build ? r.guidance : warn ? '躲开红白路障' : r.d > LENGTH - 25 ? '冲向终点！' : '');
+        : r.tourFailure ||
+          notice ||
+          (r.build ? r.guidance || main : warn ? '躲开红白路障' : r.d > LENGTH - 25 ? '冲向终点！' : '');
     const ny = py + 36 * u;
     if (msg) {
       const k = notice ? 1 - 0.25 * Math.pow(1 - Math.min(1, noticeAge / 0.24), 3) : 1;
@@ -290,10 +322,14 @@ export class RallyHud extends RallyPaint {
       }
       this.rect(mid, promptY, 168 * u, 25 * u, r.inWindow && !r.pending ? '#007959' : ink);
       this.text(
-        (r.perfectPending ? '完美拼装 · 加速' :
-         r.build && !r.pending && r.fitDistance >= FIT.end
-            ? (r.inWindow ? '现在选择零件加速' : '金区选择零件加速')
-            : (r.build ? ['底盘', '海空套件', '冲刺套件'][gate] : captions[gate]) + ' · 选择零件') + '  ' +
+        (r.perfectPending
+          ? '完美拼装 · 加速'
+          : r.build && !r.pending && r.fitDistance >= FIT.end
+            ? r.inWindow
+              ? '现在选择零件加速'
+              : '金区选择零件加速'
+            : (r.build ? ['底盘', '海空套件', '冲刺套件'][gate] : captions[gate]) + ' · 选择零件') +
+          '  ' +
           (gate + 1) +
           ' / 3',
         mid,
@@ -308,19 +344,32 @@ export class RallyHud extends RallyPaint {
         const active = r.pending === side;
         const w = Math.min(166 * u, width * 0.469);
         this.face(x, y, w, 54 * u, part === 'spring' ? 'gold' : 'blue', active);
-        if (gate && r.build) this.text(mod.tag, x - 43 * u, y, 18, ink);
-        else this.icon(part, x - 40 * u, y - u, 28 * u, ink);
-        this.text(mod.name, x + 11 * u, y - 9 * u, 17, ink);
-        this.text(mod.hint, x + 12 * u, y + 9 * u, 10.5, ink);
+        if (r.stage) {
+          const index = gate * 2 + Number(part === 'wide');
+          const recommended = r.stage.route[gate] === (part === 'spring' ? 'S' : 'W');
+          if (recommended) {
+            this.rect(x, y - 30 * u, 68 * u, 17 * u, '#016247', 6);
+            this.text('★ 推荐', x, y - 30 * u, 11);
+          }
+          this.text(moduleNames[r.chassis][index], x, y - 8 * u, 16, ink, 0, w - 40 * u);
+          this.text(moduleHints[r.chassis][index], x, y + 9 * u, 11, ink, 0, w - 16 * u);
+        } else {
+          if (gate && r.build) this.text(mod.tag, x - 43 * u, y, 18, ink);
+          else this.icon(part, x - 40 * u, y - u, 28 * u, ink);
+          this.text(mod.name, x + 11 * u, y - 9 * u, 17, ink);
+          this.text(mod.hint, x + 12 * u, y + 9 * u, 10.5, ink);
+        }
         if (active) this.icon('check', x + w / 2 - 14 * u, y - 12 * u, 14 * u, ink);
-        this.hit(x, y, w, 58 * u, () => r.choose(side));
+        this.hit(x, y - (r.stage ? 5 : 0) * u, w, (r.stage ? 68 : 58) * u, () => r.choose(side));
       }
     } else this.drivingControls(r, held);
   }
 
   private drivingControls(r: RallyRun, held: Lane | null) {
     const { left, right, bottom } = this.view;
-    const u = this.u, mid = (left + right) / 2, width = right - left;
+    const u = this.u,
+      mid = (left + right) / 2,
+      width = right - left;
     // Wide screens have a centre-lane key beside each thumb. Leave the middle
     // clear for stunts. On narrow screens the stunt has its own row instead.
     const paired = !!r.build && width >= 524 * u;
@@ -339,14 +388,20 @@ export class RallyHud extends RallyPaint {
       const w = Math.min(span - 10 * u, 104 * u);
       const h = (side === 0 && paired ? 55 : paired ? 65 : 58) * u;
       const cy = y + (pressed ? 3 * u : 0);
-      if (side * 4 === target)
-        this.rect(x, cy, w + 9 * u, h + 11 * u, '#3affa7', 18);
+      if (side * 4 === target) this.rect(x, cy, w + 9 * u, h + 11 * u, '#3affa7', 18);
       this.face(x, cy, w, h, pressed ? 'blue' : 'dark', pressed);
       if (r.build && side === selected)
         this.rect(x, cy + h / 2 - 6 * u, w * 0.46, 4 * u, queued === side ? '#3affa7' : aqua);
       if (side === 0) {
         if (paired) this.icon('center', x, cy - 11 * u, 20 * u, tint);
-        else this.text(queued === 0 ? '已预选' : '绿门 ' + r.boosts + '/6', x, cy + 11 * u, 11, pressed ? ink : aqua);
+        else
+          this.text(
+            queued === 0 ? '已预选' : '绿门 ' + r.boosts + '/6',
+            x,
+            cy + 11 * u,
+            11,
+            pressed ? ink : aqua,
+          );
         this.text('中路', x, cy + (paired ? 9 : -8) * u, paired ? 14 : 17, tint);
       } else {
         const name = side < 0 ? '左' : '右';
@@ -355,11 +410,13 @@ export class RallyHud extends RallyPaint {
       }
       // Extend only towards the outside bezel. Neighbouring keys never overlap.
       const bleed = side ? 10 * u : 0;
-      this.hit(x + side * bleed / 2, y, span + bleed, touchH, (id) => this.action.steer(side, id ?? -1, x, pad));
+      this.hit(x + (side * bleed) / 2, y, span + bleed, touchH, (id) =>
+        this.action.steer(side, id ?? -1, x, pad),
+      );
     };
     for (const side of [-1, 1] as const) {
       const edge = side < 0 ? left : right;
-      key(side, edge - side * outer / 2, outer);
+      key(side, edge - (side * outer) / 2, outer);
       if (paired) key(0, edge - side * (outer + 36 * u), 72 * u);
     }
     if (r.build && !paired) key(0, mid, width - outer * 2);
@@ -368,8 +425,10 @@ export class RallyHud extends RallyPaint {
       const armed = r.trickArmed;
       const fraction = armed ? r.trickProgress : (TRICK.close - r.offset) / (TRICK.close - TRICK.open);
       const label = armed
-        ? (fraction ? r.trickName + '中' : '准备' + r.trickName)
-        : '点按' + r.trickName + ' +' + TRICK.points;
+        ? fraction
+          ? r.trickName + '中'
+          : '准备' + r.trickName
+        : '点按' + r.trickName + ' +' + r.trickPoints;
       this.face(mid, by, 172 * u, 48 * u, armed ? 'blue' : 'gold');
       this.text(label, mid, by - 6 * u, 16, ink, 0, 158 * u);
       this.rect(mid, by + 9 * u, 138 * u, 6 * u, ink);
@@ -377,14 +436,23 @@ export class RallyHud extends RallyPaint {
       this.hit(mid, by, 172 * u, 52 * u, () => r.trick());
     } else if (paired || !r.build) {
       this.badge(mid, y, 144 * u, 43 * u, '#fffef4', ink, 12);
-      const title = !r.part
-        ? r.build ? '点按或滑过方向键' : '向左右拖动'
-        : r.build
-          ? [...r.route].map((v, i) => moduleAt(i, v).name).join('·')
-          : partName(r.part) + ' · ' + captions[r.route.length - 1];
+      const title = r.stage
+        ? chapter(r.stage) + ' · ' + chassisNames[r.chassis] + '底盘'
+        : !r.part
+          ? r.build
+            ? '点按或滑过方向键'
+            : '向左右拖动'
+          : r.build
+            ? [...r.route].map((v, i) => moduleAt(i, v).name).join('·')
+            : partName(r.part) + ' · ' + captions[r.route.length - 1];
       const hint = r.build
-        ? (queued === null ? '点按换道' : '已预选' + ['左路','中路','右路'][queued + 1]) + ' · 绿门 ' + r.boosts + '/6'
-        : r.lane ? '沿路线收集金砖' : '按住方向键转向';
+        ? (queued === null ? '点按换道' : '已预选' + ['左路', '中路', '右路'][queued + 1]) +
+          ' · 绿门 ' +
+          r.boosts +
+          '/6'
+        : r.lane
+          ? '沿路线收集金砖'
+          : '按住方向键转向';
       this.text(title, mid, y - 8 * u, 12, ink, 0, 134 * u);
       this.text(hint, mid, y + 9 * u, 10, ink);
     }
@@ -405,22 +473,66 @@ export class RallyHud extends RallyPaint {
     return { mx, my, sw, u };
   }
 
-  pause(age: number, hasTricks: boolean) {
+  pause(age: number, hasTricks: boolean, stage?: TourStage, mode?: string) {
     const { mx, my, sw, u } = this.sheet(age, 264, 404);
     this.checkers(mx - 78 * u, my - 97 * u, 20 * u);
     this.text('休息一下', mx + 14 * u, my - 98 * u, 28, ink);
     this.text(
-      hasTricks ? '点左、中、右换道，也能拖动转向。' : '左右拖动转向，撞上三次路障就会散架。',
-      mx, my - 60 * u, 14, '#466181', 0, sw - 28 * u,
+      mode === 'weekly'
+        ? '周赛 · 标准底盘 · 得分优先'
+        : mode === 'endless'
+          ? '无尽接力 · 从头重开会重置距离'
+          : stage
+            ? chapter(stage) + ' ' + stage.title + ' · ' + stage.goals[0]
+            : hasTricks
+              ? '点左、中、右换道，也能拖动转向。'
+              : '左右拖动转向，撞上三次路障就会散架。',
+      mx,
+      my - 60 * u,
+      14,
+      '#466181',
+      0,
+      sw - 28 * u,
     );
     this.text(
-      hasTricks ? '连收 5 块金砖 +50，点金色特技键 +' + TRICK.points + '。' : '连续收集 5 块金砖加 50 分。',
-      mx, my - 37 * u, 14, '#466181', 0, sw - 28 * u,
+      mode === 'weekly' || mode === 'endless'
+        ? '推荐件特技 +220 分，其他特技 +100 分'
+        : stage
+          ? '加星目标  ' + stage.goals.slice(1).join(' · ')
+          : hasTricks
+            ? '连收 5 块金砖 +50，点金色特技键 +' + TRICK.points + '。'
+            : '连续收集 5 块金砖加 50 分。',
+      mx,
+      my - 37 * u,
+      14,
+      '#466181',
+      0,
+      sw - 28 * u,
     );
     this.button('继续比赛', mx, my + 5 * u, sw - 65 * u, 43 * u, this.action.resume, 'gold', 18, 'arrow');
-    this.button('重新出发', mx, my + 57 * u, sw - 65 * u, 40 * u, this.action.start, 'dark', 16);
-    this.text('返回首页', mx, my + 103 * u, 14, ink);
-    this.hit(mx, my + 103 * u, 140 * u, 36 * u, this.action.home);
+    this.button(
+      mode === 'endless' ? '从头重开' : '重新出发',
+      mx,
+      my + 57 * u,
+      sw - 65 * u,
+      40 * u,
+      this.action.start,
+      'dark',
+      16,
+    );
+    const dx = stage ? 67 * u : 0;
+    if (stage) {
+      this.text(
+        mode === 'weekly' ? '周赛榜' : mode === 'endless' ? '接力设置' : '返回选关',
+        mx - dx,
+        my + 103 * u,
+        14,
+        ink,
+      );
+      this.hit(mx - dx, my + 103 * u, 128 * u, 36 * u, this.action.tour);
+    }
+    this.text('返回首页', mx + dx, my + 103 * u, 14, ink);
+    this.hit(mx + dx, my + 103 * u, 128 * u, 36 * u, this.action.home);
   }
 
   result(
@@ -429,6 +541,7 @@ export class RallyHud extends RallyPaint {
     previous: RallyResult | null,
     newBest: boolean,
     challenge: RallyResult | null,
+    canReplay: boolean,
   ) {
     const { mx, my, sw, u } = this.sheet(age, 288, 445);
     const win = run.finished && !run.crashed;
@@ -497,7 +610,21 @@ export class RallyHud extends RallyPaint {
           ? '下次试试 ' + routeText(next)
           : '八条路线全部跑通！';
     this.text(tip, mx, my + 45 * u, 12, '#466181');
-    this.button('再来一局', mx, my + 80 * u, sw - 66 * u, 39 * u, this.action.start, 'gold', 18, 'arrow');
+    if (canReplay) {
+      this.button('终点回放', mx - sw * 0.24, my + 80 * u, sw * 0.4, 39 * u, this.action.replay, 'dark', 15);
+      this.button(
+        '再来一局',
+        mx + sw * 0.22,
+        my + 80 * u,
+        sw * 0.48,
+        39 * u,
+        this.action.start,
+        'gold',
+        16,
+        'arrow',
+      );
+    } else
+      this.button('再来一局', mx, my + 80 * u, sw - 66 * u, 39 * u, this.action.start, 'gold', 18, 'arrow');
     const advance = win && !!run.build && !challenge;
     if (advance) {
       this.text('下一赛道', mx, my + 120 * u, 14, ink);
@@ -524,9 +651,7 @@ export class RallyHud extends RallyPaint {
       14,
       ink,
     );
-    this.button('挑战今日赛道', mx, my - 48 * u, sw * 0.78, 39 * u, () =>
-      this.action.map(task.course, true),
-    );
+    this.button('挑战今日赛道', mx, my - 48 * u, sw * 0.78, 39 * u, () => this.action.map(task.course, true));
     courses.forEach((course, i) => {
       const y = my + (2 + i * 36) * u;
       this.rect(mx, y, sw * 0.89, 31 * u, this.workshop.build.course === i ? aqua : '#fff');
@@ -621,9 +746,7 @@ export class RallyHud extends RallyPaint {
       this.hit(mx + 86 * u, my - 117 * u, 93 * u, 32 * u, this.action.stats);
     }
     this.text(
-      best
-        ? '最佳 ' + best.score + ' 分 · ' + equipment(best.route, !!best.build)
-        : '三次装配，开出八条路线',
+      best ? '最佳 ' + best.score + ' 分 · ' + equipment(best.route, !!best.build) : '三次装配，开出八条路线',
       mx,
       my - 90 * u,
       13,
@@ -675,15 +798,6 @@ export class RallyHud extends RallyPaint {
       'dark',
       15,
     );
-    this.button(
-      '返回首页',
-      mx + sw * 0.225,
-      my + 104 * u,
-      sw * 0.411,
-      39 * u,
-      this.action.home,
-      'gold',
-      15,
-    );
+    this.button('返回首页', mx + sw * 0.225, my + 104 * u, sw * 0.411, 39 * u, this.action.home, 'gold', 15);
   }
 }

@@ -146,6 +146,35 @@ class PlatformBridge {
     }
   }
 
+  // The tour is already on its results screen. Never resume gameplay here,
+  // nor grant local fallback credit in a browser without a rewarded provider.
+  private tourAdPending = false;
+  get tourAdAvailable(): boolean {
+    return !this.tourAdPending && this._cgReady && typeof this._getCrazySdk()?.ad?.requestAd === 'function';
+  }
+  public watchTourReward(): Promise<boolean> {
+    const ad = this._getCrazySdk()?.ad;
+    if (!ad || !this.tourAdAvailable) return Promise.resolve(false);
+    this.tourAdPending = true;
+    return new Promise((resolve) => {
+      let settled = false;
+      const complete = (earned: boolean) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        this.tourAdPending = false;
+        resolve(earned);
+      };
+      const timer = setTimeout(() => complete(false), 90000);
+      try {
+        ad.requestAd!('rewarded', {
+          adFinished: () => complete(true),
+          adError: () => complete(false),
+        });
+      } catch { complete(false); }
+    });
+  }
+
   public showVoluntaryReward(placement: VoluntaryAdPlacement): Promise<boolean> {
     // 1. CrazyGames SDK v3 Rewarded Ad
     const cgSdk = this._getCrazySdk();

@@ -28,7 +28,7 @@ const maxFrames = 180_000 / sampleMs + 7;
 function validTrace(frames: Sample[], result: RallyResult, maxGap: number): boolean {
   if (!Array.isArray(frames) || frames.length < 2 || frames.length > maxFrames) return false;
   const start = frames[0],
-    end = frames.at(-1);
+    end = frames[frames.length - 1];
   if (
     !start ||
     start.ms !== 0 ||

@@ -1,0 +1,885 @@
+/* The two rows of home controls always occupy the same space as quick play. */
+.rt-start {
+  display: flex;
+  width: min(100%, 410px, 52vh);
+  gap: 10px;
+}
+.rally .rr-start .rt-start .rr-button {
+  min-width: 0;
+  flex: 1;
+  width: auto;
+  white-space: nowrap;
+  font-size: clamp(16px, 2.8vmin, 24px);
+  min-height: 3em;
+  padding-inline: 5px;
+  gap: 0.3em;
+}
+.rally .rr-start .rt-start .rt-go {
+  --face: #29d5ec;
+  --edge: #1794c7;
+  background: linear-gradient(#8cffff, var(--face));
+  flex: 0.85;
+}
+.rr-start .rt-start .primary:after {
+  width: 13%;
+  opacity: 0.23;
+}
+.rt-overlay {
+  --accent: #074365;
+  background: linear-gradient(160deg, #0516328c, #081b42cb);
+  padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  overscroll-behavior: contain;
+}
+.rt-page {
+  width: min(100%, 850px);
+  margin: auto;
+  box-shadow:
+    0 7px 0 #081d3a,
+    0 20px 40px #00173155,
+    inset 0 -6px 0 #efd792;
+  background: #fff9e4;
+  border: 3px solid var(--ink);
+  border-radius: 24px;
+  isolation: isolate;
+  overflow: hidden;
+  flex: none;
+}
+.rt-page button {
+  touch-action: manipulation;
+}
+.rt-page button:focus-visible {
+  outline: 3px solid #138df3;
+  outline-offset: -3px;
+}
+.rt-header,
+.rt-sub,
+.rt-world,
+.rt-kit,
+.rt-input,
+.rt-cars button,
+.rt-tuning > div,
+.rt-header strong {
+  display: flex;
+  align-items: center;
+}
+.rt-header {
+  padding: 12px 17px;
+  gap: 12px;
+  background: linear-gradient(105deg, #122953 3%, var(--ink2));
+  color: #fff;
+}
+.rt-header button,
+.rt-world button {
+  font: 900 32px/0.9 system-ui;
+  width: 40px;
+  height: 40px;
+  color: white;
+  background: #fff2;
+  border: 2px solid #ffffff6b;
+  border-radius: 12px;
+  padding: 0 0 5px;
+}
+.rt-header h2 {
+  margin-right: auto;
+  font-size: clamp(19px, 4vmin, 28px);
+  font-weight: 1000;
+  transform: skew(-7deg);
+  white-space: nowrap;
+}
+.rt-header strong {
+  color: #ffe045;
+  font: 900 17px system-ui;
+  gap: 4px;
+}
+.rt-header span {
+  font: italic 900 15px system-ui;
+  color: var(--sea);
+}
+.rt-coin {
+  width: 1em;
+  height: 1em;
+  background: #fb9c00;
+  border: 0.19em solid #ffdc32;
+  box-shadow:
+    inset 0 2px 0 #c17100,
+    0 2px 0 #bc6c00;
+  border-radius: 100%;
+}
+.rt-page nav {
+  display: flex;
+  background: #fff;
+  border-bottom: 2px solid #ccd6de;
+}
+.rt-page nav button {
+  flex: 1;
+  height: 46px;
+  font-size: 16px;
+  color: #536684;
+  font-weight: 900;
+  border-bottom: 4px solid transparent;
+  padding-top: 4px;
+}
+.rt-page nav button[aria-pressed='true'] {
+  border-bottom-color: #ffba00;
+  background: linear-gradient(0deg, #ffefad, white);
+  color: var(--ink);
+}
+.rt-body {
+  display: grid;
+  grid-template-columns: 1.12fr 1fr;
+  gap: 24px;
+  padding: 22px;
+}
+.rt-body > div {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  justify-content: center;
+}
+.rt-world {
+  gap: 8px;
+  background: var(--ink2);
+  color: white;
+  border-radius: 16px;
+  padding: 6px;
+  box-shadow: 0 3px 0 #0c2645;
+}
+.rt-world button {
+  height: 36px;
+  width: 36px;
+  flex: none;
+}
+.rt-world b {
+  font-size: clamp(17px, 2.4vw, 21px);
+  font-weight: 1000;
+  margin-right: auto;
+}
+.rt-world span {
+  font: 900 16px system-ui;
+  color: #ffdf3b;
+}
+.rt-map {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: linear-gradient(165deg, var(--sky), var(--sea));
+  border: 3px solid var(--ink);
+  border-radius: 18px;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  grid-template-rows: repeat(2, 1fr);
+  height: 210px;
+}
+.rally .rt-land {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+}
+.rt-map button {
+  flex-direction: column;
+  gap: 2px;
+  position: relative;
+  top: 8px;
+  padding: 0;
+  font-size: clamp(16px, 2.9vmin, 20px);
+  align-self: center;
+}
+.rt-map strong,
+.rt-distance b {
+  font: italic 1000 1.12em/1 system-ui;
+}
+.rt-map strong {
+  display: grid;
+  place-items: center;
+  padding: 0 3px 2px 0;
+  background: linear-gradient(#fff, #c8f4ff);
+  border: 3px solid var(--ink);
+  width: 2.3em;
+  height: 2.1em;
+  border-radius: 32%;
+  box-shadow:
+    0 3px 0 #0e2743,
+    inset 0 -4px 0 #7cb0ce;
+}
+.rt-map button small {
+  font: bold 13px/1.3 system-ui;
+  color: var(--sun);
+  background: #10274c;
+  border-radius: 12px;
+  min-width: 38px;
+}
+.rt-map .locked strong {
+  background: #294977cc;
+  box-shadow:
+    0 3px 0 #0e2743,
+    inset 0 -4px 0 #183962;
+}
+.rt-map .locked small {
+  color: #daedff;
+}
+.rt-map [aria-pressed='true'] strong {
+  background: linear-gradient(#ffec67, #ffc322);
+  color: var(--ink);
+  outline: 3px solid #fff;
+  box-shadow:
+    0 4px 0 #10274c,
+    inset 0 -4px 0 #f0a011;
+}
+.rt-lock {
+  display: block;
+  background: #cee4ff;
+  width: 15px;
+  height: 12px;
+  border-radius: 3px;
+  position: relative;
+  margin: 6px 0 0 3px;
+}
+.rt-lock:before {
+  content: '';
+  position: absolute;
+  bottom: 80%;
+  left: 2px;
+  width: 11px;
+  height: 9px;
+  border-radius: 9px 9px 0 0;
+  border: 3px solid #cee4ff;
+  box-sizing: border-box;
+  border-bottom: 0;
+}
+[aria-pressed='true'] .rt-lock {
+  background: var(--ink);
+}
+[aria-pressed='true'] .rt-lock:before {
+  border-color: var(--ink);
+}
+.rt-sub {
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 15px;
+}
+.rt-page progress {
+  width: 100%;
+  height: 10px;
+  border: 2px solid var(--ink);
+  border-radius: 10px;
+  overflow: hidden;
+  background: #2b4b78;
+}
+.rt-page progress::-webkit-progress-bar {
+  background: #2b4b78;
+}
+.rt-page progress::-webkit-progress-value {
+  background: linear-gradient(#ffe865, #ffb61a);
+}
+.rt-page progress::-moz-progress-bar {
+  background: var(--sun);
+}
+.rt-body h3 {
+  font-size: 21px;
+  font-weight: 1000;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.rt-body h3 i {
+  font-size: 0.75em;
+}
+.rt-brief ul {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.rt-brief li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.rt-brief li b {
+  color: #995405;
+}
+.rt-brief li:first-child {
+  background: #183968;
+  color: white;
+  border-radius: 12px;
+  padding: 9px 13px;
+  width: 100%;
+  font-size: 17px;
+}
+.rt-brief li:first-child b {
+  font-size: 13px;
+  color: var(--sun);
+  margin-right: 5px;
+}
+.rt-body small,
+.rt-body p {
+  color: #455775;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.rt-body p {
+  font-size: 15px;
+}
+.rt-route {
+  font-size: 14px;
+  border-left: 5px solid var(--ink2);
+  color: var(--ink2);
+  padding-left: 7px;
+}
+.rt-tuning > div {
+  background: #16315b;
+  padding: 4px;
+  border-radius: 13px;
+}
+.rt-tuning button {
+  flex: 1;
+  border-radius: 9px;
+  font-size: 15px;
+  color: white;
+  height: 36px;
+  white-space: nowrap;
+  padding: 0;
+}
+.rt-tuning [aria-pressed='true'] {
+  color: var(--ink);
+  background: linear-gradient(white, #a9e4ff);
+  box-shadow: inset 0 -3px 0 #68bee9;
+}
+.rt-tuning small {
+  display: block;
+  margin-top: 4px;
+}
+.rally .rt-body .rr-button {
+  width: 100%;
+  font-size: 20px;
+  min-height: 2.6em;
+}
+.rt-page button:disabled {
+  filter: grayscale(0.85);
+  cursor: default;
+}
+.rt-input {
+  gap: 6px;
+}
+.rt-input input,
+.rt-input button {
+  border: 2px solid var(--ink);
+  border-radius: 11px;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  height: 42px;
+}
+.rt-input input {
+  padding: 0 8px;
+  min-width: 0;
+  flex: 1;
+  color: var(--ink);
+  background: #fff;
+}
+.rt-input button {
+  background: #74f5ff;
+  padding: 0 12px;
+}
+.rt-scroll {
+  display: grid;
+  gap: 5px;
+  max-height: 176px;
+  overflow-y: auto;
+  touch-action: pan-y;
+}
+.rt-scroll p {
+  background: #fff;
+  padding: 15px;
+  border-radius: 13px;
+}
+.rt-scroll button {
+  display: grid;
+  grid-template-columns: auto 1fr 1fr 1fr;
+  font-size: 14px;
+  background: white;
+  border: 2px solid #c0d8e4;
+  height: 38px;
+  border-radius: 11px;
+  color: var(--ink);
+}
+.rt-scroll button[aria-pressed='true'] {
+  border-color: #15815a;
+  background: #d8ffee;
+}
+.rt-scroll em {
+  color: #0066b4;
+}
+.rt-quiet,
+.rally button.rt-quiet {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  color: #09609c;
+  font-size: 15px;
+  padding: 7px 0;
+}
+.rt-distance {
+  background: linear-gradient(140deg, #063150, var(--ink2));
+  border-radius: 18px;
+  color: var(--sea);
+  padding: 24px;
+}
+.rt-distance b {
+  font-size: 54px;
+}
+.rt-distance small {
+  display: block;
+  color: #fff;
+  margin-top: 6px;
+}
+.rt-kit {
+  gap: 12px;
+}
+.rt-kit small {
+  display: block;
+}
+.rt-roof {
+  width: 64px;
+  border: 2px solid #102749;
+  display: grid;
+  gap: 1px;
+  grid-template-columns: repeat(5, 1fr);
+  background: var(--base);
+  padding: 3px;
+  border-radius: 7px;
+  box-shadow: inset 0 -3px 0 #0004;
+}
+.rt-roof i {
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 30%;
+  background: #fff4;
+  box-shadow: 0 1px 0 #0005;
+}
+.rt-roof .block0 {
+  background: #141f2b33;
+  box-shadow: none;
+}
+.rt-roof .block2 {
+  background: #fff;
+}
+.rt-roof .block3 {
+  background: #ffe128;
+}
+.rt-swatches {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 3px;
+}
+.rt-swatches button {
+  padding: 3px;
+  border-radius: 10px;
+  border: 2px solid transparent;
+  min-width: 0;
+}
+.rt-swatches .owned {
+  background: #a2f6d2;
+}
+.rt-swatches [aria-pressed='true'] {
+  border-color: var(--ink);
+  background: #ffce25;
+}
+.rt-swatches .rt-roof {
+  width: 100%;
+}
+.rt-cars {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.rt-cars button {
+  font-size: 14px;
+  color: #455a7a;
+  background: #e1e6eb;
+  border-radius: 8px;
+  padding: 5px;
+}
+.rt-cars .got {
+  background: #ffe98f;
+  color: #583906;
+}
+.rt-pass {
+  display: grid;
+  gap: 8px;
+}
+.rt-end .rr-sheet.result {
+  padding: 20px 17px;
+  gap: 9px;
+}
+.rt-stars {
+  font: 900 33px/1.16 system-ui;
+  color: #ad5000;
+  letter-spacing: 0.08em;
+}
+.rt-report {
+  width: 100%;
+  background: white;
+  border: 2px solid #dce4ed;
+  border-radius: 14px;
+  padding: 7px 12px;
+  font-size: 15px;
+  line-height: 1.6;
+}
+.rt-report span {
+  display: flex;
+  justify-content: space-between;
+  color: #92501c;
+}
+.rt-report .ok,
+.rt-loot {
+  color: #087154;
+}
+.rt-end .rr-row {
+  gap: 5px;
+  justify-content: space-evenly;
+  width: 100%;
+}
+.rt-end .rr-row .rr-link,
+.rr-sheet.result .rr-row .rr-link {
+  font-size: 14px;
+  min-height: 36px;
+  white-space: nowrap;
+  padding: 2px 5px;
+}
+.rally .rr-panel.urgent {
+  background: #bd263a;
+}
+.rally .rr-part.rt-part {
+  font-size: clamp(14px, 2.8vmin, 23px);
+  gap: 5px;
+  white-space: nowrap;
+}
+.rt-stats b {
+  font-size: 14px;
+}
+@media (max-aspect-ratio: 113/100) {
+  .rt-start {
+    width: min(100%, 350px);
+  }
+  .rally .rr-start .rt-start .rr-button {
+    font-size: clamp(16px, 4.8vw, 23px);
+  }
+}
+@media (max-width: 700px) and (min-height: 501px), (max-aspect-ratio: 4/5) {
+  .rt-page {
+    width: min(100%, 450px);
+  }
+  .rt-body {
+    grid-template-columns: 1fr;
+    gap: 14px;
+    padding: 15px;
+  }
+  .rt-body > div {
+    gap: 8px;
+  }
+  .rt-map {
+    height: 158px;
+  }
+  .rt-map button {
+    font-size: 15px;
+    top: 7px;
+  }
+  .rt-map button small {
+    font-size: 11px;
+  }
+  .rt-tour .rt-sub,
+  .rt-tour progress {
+    display: none;
+  }
+  .rt-world {
+    padding: 3px 5px;
+  }
+  .rt-page nav button {
+    height: 40px;
+    font-size: 15px;
+  }
+  .rt-header {
+    padding: 9px;
+    gap: 8px;
+  }
+  .rt-header span,
+  .rt-header strong {
+    font-size: 14px;
+  }
+  .rt-body h3 {
+    font-size: 19px;
+  }
+  .rt-brief li:first-child {
+    padding: 7px 11px;
+    font-size: 16px;
+  }
+  .rt-brief li {
+    font-size: 13px;
+  }
+  .rt-swatches {
+    grid-template-columns: repeat(6, 1fr);
+  }
+  .rt-cars button {
+    font-size: 12px;
+  }
+}
+@media (max-height: 535px) and (orientation: landscape) {
+  .rt-start {
+    width: 85%;
+  }
+  .rally .rr-start .rt-start .rr-button {
+    font-size: clamp(13px, 2.35vw, 17px);
+    min-height: 2.9em;
+  }
+  .rt-overlay {
+    padding: 6px 10px 12px;
+  }
+  .rt-page {
+    display: grid;
+    grid-template-columns: 34% auto;
+    border-radius: 16px;
+  }
+  .rt-header {
+    gap: 9px;
+    padding: 5px 8px;
+  }
+  .rt-header span {
+    display: none;
+  }
+  .rt-header h2 {
+    font-size: 15px;
+  }
+  .rt-header button,
+  .rt-world button {
+    height: 32px;
+    width: 33px;
+    font-size: 26px;
+  }
+  .rt-header strong {
+    font-size: 13px;
+  }
+  .rt-page nav button {
+    font-size: 14px;
+    height: 100%;
+    min-height: 39px;
+  }
+  .rt-body {
+    grid-column: 1/-1;
+    padding: 11px;
+    gap: 15px;
+  }
+  .rt-body > div {
+    gap: 6px;
+  }
+  .rt-world {
+    padding: 3px 5px;
+  }
+  .rt-world b,
+  .rt-body h3,
+  .rt-brief li:first-child {
+    font-size: 15px;
+  }
+  .rt-world span,
+  .rt-body small,
+  .rt-body p,
+  .rt-route,
+  .rt-brief li,
+  .rt-tuning button {
+    font-size: 12px;
+  }
+  .rt-brief li:first-child {
+    padding: 4px 8px;
+  }
+  .rt-brief ul {
+    gap: 5px;
+  }
+  .rt-body .rt-sub {
+    font-size: 13px;
+  }
+  .rt-map {
+    height: 142px;
+  }
+  .rt-map button {
+    font-size: 14px;
+    top: 7px;
+  }
+  .rt-map button small {
+    font-size: 10px;
+  }
+  .rt-tuning button {
+    height: 30px;
+  }
+  .rally .rt-body .rr-button {
+    font-size: 17px;
+    min-height: 2.45em;
+  }
+  .rt-end .rr-sheet.result {
+    gap: 4px;
+    padding: 10px;
+  }
+  .rt-stars {
+    font-size: 23px;
+  }
+  .rt-report {
+    font-size: 12px;
+    line-height: 1.4;
+    padding: 4px 8px;
+  }
+  .rt-end .rr-stars {
+    font-size: 18px;
+  }
+  .rally .rr-part.rt-part {
+    font-size: 14px;
+  }
+}
+@media (max-width: 680px) and (orientation: landscape) {
+  .rt-header strong:last-child,
+  .rt-tour progress,
+  .rt-tour .rt-sub {
+    display: none;
+  }
+  .rt-map {
+    height: 160px;
+  }
+}
+@media (max-width: 370px) {
+  .rt-header span {
+    display: none;
+  }
+  .rt-header h2 {
+    font-size: 17px;
+  }
+  .rt-overlay {
+    padding: 8px 6px 14px;
+  }
+  .rt-body {
+    padding: 10px;
+  }
+  .rt-body h3 {
+    font-size: 17px;
+  }
+  .rt-swatches button {
+    padding: 1px;
+  }
+  .rally .rt-part > svg {
+    display: none;
+  }
+  .rt-end .rr-row .rr-link,
+  .rr-sheet.result .rr-row .rr-link {
+    font-size: 12px;
+  }
+}
+/* Short phones need the launch button and all four tuning options on-screen. */
+.rally button.rr-panel {
+  background: var(--ink);
+  color: white;
+  border: 2px solid white;
+  min-width: 84px;
+}
+@media (max-width: 450px) and (max-height: 650px) {
+  .rt-page {
+    border-radius: 16px;
+  }
+  .rt-overlay {
+    padding-block: 6px 11px;
+  }
+  .rt-header {
+    padding: 5px 8px;
+  }
+  .rt-header button {
+    height: 34px;
+    width: 34px;
+  }
+  .rt-page nav button {
+    height: 36px;
+  }
+  .rt-body {
+    gap: 9px;
+    padding: 10px;
+  }
+  .rt-body > div {
+    gap: 6px;
+  }
+  .rt-map {
+    height: clamp(118px, 22vh, 140px);
+  }
+  .rt-map button {
+    font-size: 14px;
+  }
+  .rt-world {
+    padding-block: 2px;
+  }
+  .rt-world button {
+    height: 32px;
+  }
+  .rt-brief ul {
+    gap: 4px;
+  }
+  .rt-brief li:first-child {
+    padding-block: 4px;
+  }
+  .rt-body h3 {
+    font-size: 16px;
+  }
+  .rt-body small {
+    font-size: 12px;
+  }
+  .rt-tuning button {
+    height: 32px;
+  }
+  .rt-tuning small {
+    margin: 0;
+  }
+  .rally .rt-body .rr-button {
+    font-size: 18px;
+    min-height: 2.45em;
+  }
+  .rt-end .rr-sheet.result {
+    gap: 5px;
+    padding: 13px 9px;
+  }
+  .rt-stars {
+    font-size: 25px;
+  }
+}
+@media (max-width: 680px) and (orientation: landscape) {
+  .rt-page.rt-closet .rt-header strong:nth-last-child(2) {
+    display: none;
+  }
+  .rt-page.rt-closet .rt-header strong:last-child {
+    display: flex;
+  }
+  .rt-tour .rt-body {
+    padding-block: 8px;
+  }
+  .rt-tour .rt-body > div {
+    gap: 5px;
+  }
+}
+@media (max-width: 450px) and (min-height: 651px) {
+  .rt-closet .rt-body > div {
+    gap: 7px;
+  }
+  .rt-closet .rt-body {
+    gap: 10px;
+    padding: 12px;
+  }
+  .rt-swatches {
+    grid-template-columns: repeat(8, 1fr);
+    gap: 1px;
+  }
+  .rt-swatches button {
+    padding: 2px;
+    min-height: 35px;
+  }
+  .rt-swatches .rt-roof {
+    padding: 2px;
+  }
+}

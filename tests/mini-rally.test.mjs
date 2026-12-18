@@ -7,16 +7,20 @@ import os from 'node:os';
 import { writeMiniPackage } from '../scripts/build-platform.mjs';
 
 // Load the actual CommonJS package, deliberately providing no window/document/localStorage.
-function launch(dir, platform, saved, extra = {}) {
+function launch(dir, platform, saved, extra = {}, clockType = Date) {
   const listeners = {},
     frames = [],
     keys = [],
+    images = [],
     labels = new Map();
   const blank = () => {};
   let clock = 0,
     painted = 0,
     shares = 0;
   const pen = {
+    drawImage(image) {
+      images.push(image.src);
+    },
     fillRect() {
       painted++;
     },
@@ -61,6 +65,7 @@ function launch(dir, platform, saved, extra = {}) {
   }
   const context = vm.createContext({
     [platform]: sdk,
+    Date: clockType,
     console,
     requestAnimationFrame: (fn) => frames.push(fn),
   });
@@ -88,10 +93,13 @@ function launch(dir, platform, saved, extra = {}) {
   }
   load('game.js');
   assert.equal(shares, 1);
-  assert.ok(painted > 50, 'must draw the track and vehicle');
+  if (extra.createImage) {
+    assert.ok(images.includes('atlas/cars.webp') && images.includes('atlas/track.webp'));
+  } else assert.ok(painted > 50, 'must draw the track and vehicle');
   function tick() {
     assert.equal(frames.length, 1, 'one and only one animation loop');
     labels.clear();
+    images.length = 0;
     keys.length = 0;
     clock += 100;
     frames.shift()(clock);
@@ -115,7 +123,7 @@ function launch(dir, platform, saved, extra = {}) {
     listeners.TouchEnd({ touches: [], changedTouches: [touch] });
     tick();
   }
-  return { tick, tap, until, lane, listeners, label, frames, labels, keys, painted: () => painted };
+  return { tick, tap, until, lane, listeners, label, frames, labels, keys, images, painted: () => painted };
 }
 
 test('WeChat keeps an animated lobby without WebGL, fits the capsule, previews parts and imports rally goals', (t) => {
@@ -286,6 +294,11 @@ for (const [target, platform] of [
     assert.equal(stored().last.build.course, 0);
     assert.ok(label(/城堡.*绿门 6/));
     assert.ok(stored().best.score > 0);
+    const beforeReplay = saved.get('block_squad_rally_v2_0_manual');
+    tap(/^终点回放$/);
+    assert.ok(label(/终点冲刺 · 回放/) && !label(/^暂停$/));
+    tap(/^跳过$/);
+    assert.equal(saved.get('block_squad_rally_v2_0_manual'), beforeReplay);
     tap(/再来一局/);
     assert.equal(stored().starts, 2);
     // A suspended host may drop the pending animation request or deliver it late.
@@ -305,7 +318,382 @@ for (const [target, platform] of [
     assert.ok(label(/路线 1 \/ 8/));
     assert.ok(launch(dir, platform, saved).label(/路线 1 \/ 8/));
   });
+
+  test(
+    platform + ': native tour selection, tuning, suspension and results stay separate from free racing',
+    (t) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jimu-tour-'));
+      t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+      writeMiniPackage(target, dir);
+      const saved = new Map();
+      const { tap, tick, until, label, listeners } = launch(dir, platform, saved);
+      const season = () => JSON.parse(saved.get('block_squad_tour_v3'));
+      tap(/选图/);
+      tap(/^熔岩峡谷\s+高速连续变道$/);
+      const garage = saved.get('block_squad_workshop_v2');
+      tap(/^巡回赛$/);
+      assert.ok(label(/海螺启程/) && label(/抵达终点/));
+      tap(/^上一章$/);
+      assert.ok(label(/星云之巅/));
+      tap(/^第64关$/);
+      assert.ok(label(/星巅总决赛/) && !label(/^挑战第/));
+      tap(/去第 1 关解锁/);
+      for (const [i, chassis] of ['标准', '竞速', '特技', '寻宝'].entries()) {
+        tap(new RegExp('^' + chassis + '底盘$'));
+        assert.equal(season().chassis, [0, 1, 3, 2][i]);
+      }
+      tap(/挑战第 1 关/);
+      until(/^探宝弹簧$/);
+      listeners.Hide();
+      tick();
+      listeners.Show();
+      tick();
+      assert.ok(label(/海螺启程/) && label(/加星目标/));
+      tap(/重新出发/);
+      until(/^探宝弹簧$/);
+      finishTourStage({ tap, tick, until, label });
+      assert.ok(label(/挑战成功/) && label(/经验/) && !label(/挑战好友/));
+      assert.equal(season().stars[0], 3);
+      assert.equal(season().catalogue.length, 1);
+      const xp = season().xp;
+      tick();
+      assert.equal(season().xp, xp);
+      tap(/^下一关$/);
+      assert.ok(label(/1-2 · 收集/));
+      tap(/^暂停$/);
+      tap(/返回选关/);
+      assert.ok(label(/贝壳栈桥/));
+      tap(/回首页/);
+      assert.ok(label(/熔岩峡谷/) && label(/第 2 \/ 64 关/));
+      assert.equal(saved.get('block_squad_workshop_v2'), garage);
+      assert.ok(![...saved.keys()].some((k) => k.includes('rally_v2') || k.includes('playtest')));
+      const again = launch(dir, platform, saved);
+      again.tap(/^巡回赛$/);
+      assert.ok(again.label(/贝壳栈桥/) && again.label(/岔路多金砖/));
+      again.tap(/回首页/);
+      again.tap(/开始飞驰/);
+      again.until(/^弹簧$/);
+      assert.ok(!again.label(/推荐/) && saved.has('block_squad_rally_v2_2_manual'));
+    },
+  );
 }
+
+// Drive by visible native controls at 10 fps. No direct access to the simulated run.
+function finishTourStage({ tap, tick, until, label }, done = /^重试$/, missFirst = false) {
+  for (let gate = 0; gate < 3; gate++) {
+    until(/现在选择零件/);
+    tap(/^★ 推荐$/);
+    until(/^点按.*\+220$/);
+    tap(/^点按.*\+220$/);
+    const lane = /走中门|走左侧|走右侧/;
+    for (let row = 0; row < 2; row++) {
+      until(lane);
+      const hint = label(lane);
+      if (missFirst && !gate && !row) tap(hint.includes('走中门') ? /^左转$/ : /^中路$/);
+      else tap(hint.includes('走中门') ? /^中路$/ : hint.includes('走左侧') ? /^左转$/ : /^右转$/);
+      for (let i = 0; i < 50 && label(lane) === hint; i++) tick();
+    }
+  }
+  until(done);
+}
+
+for (const [target, platform] of [
+  ['wechat', 'wx'],
+  ['douyin', 'tt'],
+  ['xiaohongshu', 'xhs'],
+]) {
+  test(
+    platform + ': local weekly challenge, ghost import, replay and relay keep tour and free records intact',
+    (t) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jimu-native-events-'));
+      t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+      writeMiniPackage(target, dir);
+      let cup = '';
+      const saved = new Map(),
+        key = 'block_squad_tour_v3';
+      const data = () => JSON.parse(saved.get(key));
+      const game = launch(dir, platform, saved, {
+        setClipboardData: ({ data }) => {
+          cup = data;
+        },
+        getSystemInfoSync: () => ({
+          windowWidth: 375,
+          windowHeight: 812,
+          pixelRatio: 2,
+          safeArea: { left: 0, top: 44, right: 375, bottom: 778 },
+        }),
+        getMenuButtonBoundingClientRect: () => ({ left: 260, bottom: 76 }),
+      });
+      const { tap, label, until } = game;
+      tap(/^巡回赛$/);
+      tap(/^寻宝底盘$/);
+      tap(/^周赛$/);
+      assert.ok(label(/本周赛道.*标准底盘/));
+      tap(/^开始周赛$/);
+      assert.ok(label(/周赛 · 标准底盘/));
+      finishTourStage(game, /^再战一局$/);
+      assert.ok(label(/本周最佳/));
+      assert.equal(data().chassis, 2);
+      assert.deepEqual(data().stars, Array(64).fill(0));
+      assert.ok(![...saved.keys()].some((k) => k.includes('trial') || k.includes('rally_v2')));
+      const first = saved.get(key);
+      tap(/^终点回放$/);
+      game.listeners.Hide();
+      game.tick();
+      game.listeners.Show({ query: { cup: 'not-a-real-cup' } });
+      game.tick();
+      assert.ok(label(/终点冲刺 · 回放/));
+      until(/^再战一局$/);
+      assert.equal(first, saved.get(key), 'replay must never settle a second time');
+      tap(/^复制周赛码$/);
+      assert.ok(cup.startsWith('#cup=') && cup === data().cup);
+      const warm = launch(dir, platform, new Map());
+      warm.listeners.Show({ query: { cup: cup.slice(5) } });
+      warm.tick();
+      assert.ok(warm.label(/挑战幽灵车/));
+      const recipient = new Map();
+      const friend = launch(dir, platform, recipient, {
+        getLaunchOptionsSync: () => ({ query: { cup: cup.slice(5) } }),
+      });
+      assert.ok(friend.label(/已选择好友幽灵车/));
+      friend.tap(/^挑战幽灵车$/);
+      assert.ok(friend.label(/周赛幽灵车/));
+      friend.listeners.Show({ query: { cup: 'bad' } });
+      friend.tick();
+      assert.ok(friend.label(/周赛幽灵车/) && !friend.label(/过期/));
+      friend.tap(/^暂停$/);
+      friend.tap(/^周赛榜$/);
+      assert.equal(JSON.parse(recipient.get(key)).friends.length, 1);
+      friend.tap(/^挑战幽灵车$/);
+      finishTourStage(friend, /^再战一局$/, true);
+      assert.ok(friend.label(/对比幽灵车 · 落后/));
+      assert.equal(JSON.parse(recipient.get(key)).friends.length, 1);
+      tap(/^周赛榜$/);
+      tap(/^无尽$/);
+      tap(/^开始接力$/);
+      assert.ok(label(/第 1 棒 · 0 米/));
+      finishTourStage(game, /^下一棒$/, true);
+      assert.ok(label(/累计损伤 1\/3/));
+      assert.equal(data().endless, 366);
+      tap(/^下一棒$/);
+      assert.ok(label(/第 2 棒 · 366 米 · 损伤 1\/3/));
+      finishTourStage(game, /^下一棒$/);
+      assert.equal(data().endless, 732);
+      assert.equal(data().cup, cup);
+      tap(/^下一棒$/);
+      tap(/^暂停$/);
+      tap(/^从头重开$/);
+      assert.ok(label(/第 1 棒 · 0 米 · 损伤 0\/3/));
+      for (let gate = 0; gate < 2; gate++) {
+        until(/现在选择零件/);
+        tap(/^★ 推荐$/);
+        for (let j = 0; j < (gate === 0 ? 2 : 1); j++) {
+          const direction = /走左侧|走右侧|走中门/;
+          until(direction);
+          const hint = label(direction);
+          tap(hint.includes('走中门') ? /^左转$/ : /^中路$/);
+          for (let i = 0; i < 45 && label(direction) === hint; i++) game.tick();
+        }
+      }
+      until(/^重新接力$/);
+      assert.ok(!label(/^下一棒$|终点回放/) && label(/接力结束/));
+      tap(/^重新接力$/);
+      assert.ok(label(/第 1 棒 · 0 米 · 损伤 0\/3/));
+      tap(/^暂停$/);
+      tap(/^返回首页$/);
+      tap(/^开始飞驰$/);
+      until(/^弹簧$/);
+      assert.ok(!label(/推荐|周赛|接力/));
+      assert.equal(data().endless, 732);
+    },
+  );
+}
+
+test('weekly clipboard import accepts web links, ignores delayed responses and rejects stale weeks', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jimu-week-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  writeMiniPackage('wechat', dir);
+  let now = new Date(2026, 11, 15, 10).getTime();
+  class StudyDate extends Date {
+    constructor(...args) {
+      super(...(args.length ? args : [now]));
+    }
+    static now() {
+      return now;
+    }
+  }
+  const key = 'block_squad_tour_v3';
+  const src = new Map();
+  const a = launch(dir, 'wx', src, {}, StudyDate);
+  a.tap(/^巡回赛$/);
+  a.tap(/^周赛$/);
+  a.tap(/^开始周赛$/);
+  finishTourStage(a, /^再战一局$/);
+  const cup = JSON.parse(src.get(key)).cup;
+  assert.match(cup, /^#cup=/);
+  const saved = new Map();
+  let answer;
+  const b = launch(
+    dir,
+    'wx',
+    saved,
+    {
+      getClipboardData: ({ success }) => {
+        answer = () => success({ data: 'https://example.org/play/' + cup });
+      },
+    },
+    StudyDate,
+  );
+  const { tap, tick, label } = b;
+  tap(/^巡回赛$/);
+  tap(/^周赛$/);
+  tap(/^粘贴周赛码$/);
+  tap(/^收藏$/);
+  tap(/^周赛$/);
+  answer();
+  tick();
+  assert.ok(!label(/挑战幽灵车/) && !saved.has(key));
+  tap(/^粘贴周赛码$/);
+  answer();
+  tick();
+  assert.ok(label(/挑战幽灵车/));
+  tap(/^挑战幽灵车$/);
+  now += 7 * 86400000;
+  finishTourStage(b, /^再战一局$/);
+  assert.ok(label(/跨周/) && !label(/复制周赛码/));
+  const stats = JSON.parse(saved.get(key));
+  assert.equal(stats.cup, '');
+  assert.deepEqual(stats.friends, []);
+  tap(/^周赛榜$/);
+  tap(/^粘贴周赛码$/);
+  answer();
+  tick();
+  assert.ok(label(/无效或已过期/) && label(/开始周赛/));
+});
+
+test('32 collectible roofs use workshop storage and a single local coin purchase, including narrow layouts', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jimu-roofs-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  writeMiniPackage('wechat', dir);
+  const saved = new Map(),
+    key = 'block_squad_tour_v3';
+  const data = () => JSON.parse(saved.get(key));
+  const game = launch(dir, 'wx', saved, {
+    getSystemInfoSync: () => ({ windowWidth: 568, windowHeight: 320, pixelRatio: 2 }),
+    getMenuButtonBoundingClientRect: () => ({ left: 447, bottom: 47 }),
+  });
+  const { tap, label, labels, listeners, tick } = game;
+  tap(/^巡回赛$/);
+  tap(/^收藏$/);
+  assert.ok(labels.get('收藏').clientX < 447);
+  tap(/^上一页$/);
+  tap(/^款式 32$/);
+  assert.ok(label(/龙脊/) && label(/还差/));
+  tap(/^选关$/);
+  tap(/^挑战第 1 关$/);
+  finishTourStage(game);
+  const prior = saved.get(key);
+  tap(/^终点回放$/);
+  tap(/^跳过$/);
+  assert.equal(saved.get(key), prior);
+  const coins = data().coins;
+  tap(/^选关$/);
+  tap(/^收藏$/);
+  tap(/^下一页$/);
+  listeners.WindowResize({ windowWidth: 320, windowHeight: 568 });
+  tick();
+  tap(/^款式 2$/);
+  tap(/^兑换并装车$/);
+  assert.equal(data().coins, coins - 30);
+  assert.deepEqual(data().skins, [0, 1]);
+  const personal = () => JSON.parse(saved.get('block_squad_workshop_v2')).build.design;
+  const equipped = personal();
+  assert.equal(equipped[0], '1');
+  const again = launch(dir, 'wx', saved);
+  for (const n of [1, 2]) {
+    again.tap(/^巡回赛$/);
+    again.tap(/^收藏$/);
+    again.tap(new RegExp('^款式 ' + n + ' '));
+    again.tap(/^装上车顶$/);
+    assert.equal(data().coins, coins - 30);
+  }
+  assert.equal(personal(), equipped);
+});
+
+test('WeChat 2D portrait tour can progress through all 64 stages and preserves medals on failure', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jimu-full-tour-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  writeMiniPackage('wechat', dir);
+  const saved = new Map();
+  const game = launch(dir, 'wx', saved, {
+    getSystemInfoSync: () => ({
+      windowWidth: 375,
+      windowHeight: 812,
+      pixelRatio: 2,
+      safeArea: { left: 0, top: 44, right: 375, bottom: 778 },
+    }),
+    getMenuButtonBoundingClientRect: () => ({ left: 262, bottom: 81 }),
+  });
+  const { tap, tick, until, label } = game;
+  const season = () => JSON.parse(saved.get('block_squad_tour_v3'));
+  tap(/^巡回赛$/);
+  tap(/挑战第 1 关/);
+  for (let i = 0; i < 64; i++) {
+    finishTourStage(game);
+    assert.equal(season().stars[i], 3, 'stage ' + (i + 1));
+    if (i < 63) tap(/^下一关$/);
+  }
+  assert.ok(label(/巡回赛通关/) && !label(/^下一关$/));
+  assert.ok(label(/累计 ★ 192/));
+  tap(/^重试$/);
+  for (let i = 0; i < 320 && !label(/^重试$/); i++) tick();
+  assert.ok(label(/超时/) && !label(/^下一关$/));
+  assert.equal(season().stars[63], 3);
+  tap(/^选关$/);
+  tap(/^第60关$/);
+  tap(/挑战第 60 关/);
+  until(/现在选择零件/);
+  tap(/^★ 推荐$/);
+  until(/走左侧/);
+  tap(/^右转$/);
+  until(/^重试$/);
+  assert.ok(label(/碰撞超限/) && !label(/车身散架/));
+  assert.equal(season().stars[59], 3);
+});
+
+test('2D tour preview uses the selected world even with all lobby assets loaded and base course zero', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jimu-tour-art-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  writeMiniPackage('wechat', dir);
+  const { tap, label, labels, images, tick } = launch(dir, 'wx', new Map(), {
+    getSystemInfoSync: () => ({ windowWidth: 568, windowHeight: 320, pixelRatio: 2 }),
+    getMenuButtonBoundingClientRect: () => ({ left: 447, bottom: 47 }),
+    createImage: () => ({
+      get src() {
+        return this.file;
+      },
+      set src(value) {
+        this.file = value;
+        this.onload();
+      },
+    }),
+  });
+  assert.ok(images.includes('atlas/track.webp'));
+  tap(/^巡回赛$/);
+  tick();
+  tick();
+  assert.ok(labels.get('下一章').clientX + 30 < 447);
+  tap(/^下一章$/);
+  tap(/^下一章$/);
+  assert.ok(label(/琥珀沙丘/));
+  assert.ok(images.includes('atlas/cars.webp') && !images.includes('atlas/track.webp'));
+  tap(/^回首页$/);
+  assert.ok(images.includes('atlas/track.webp'));
+  tap(/^巡回赛$/);
+  tap(/^竞速底盘$/);
+  tap(/^挑战第 1 关$/);
+  assert.ok(images.includes('atlas/fleet.webp'));
+});
 
 test('portrait stunt and return-to-centre do not overlap, and a held exit is queued after the cue', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jimu-portrait-'));

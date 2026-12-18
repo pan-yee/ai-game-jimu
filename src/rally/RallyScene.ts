@@ -5,6 +5,8 @@ import { RallyCar } from './RallyCar';
 import { Islands } from './Islands';
 import { Track } from './Track';
 import { roadX, roadYaw } from './Road';
+import { podiumView } from './PodiumView';
+import { tourWorld } from './TourWorlds';
 import { Wreckage } from './Wreckage';
 import { GhostCar } from './GhostCar';
 import type { GhostFrame } from './TimeTrial';
@@ -79,6 +81,7 @@ export class RallyScene {
   private lean = 0;
   private reduced = false;
   private finishAge = 0;
+  private finishSide = 1;
   private previewPart: Part | null = null;
   private flecks = new T.InstancedMesh(new T.BoxGeometry(), new T.MeshLambertMaterial(), 130);
   private chips: Chip[] = [];
@@ -181,14 +184,19 @@ export class RallyScene {
       if (run.build) this.debris.hit(this.car, run);
       if (run.crashed) toss(palette, 75, 7);
     } else if (type === 'smash') {
-      this.impact = 0.38;
-      toss(palette, 60, 8);
+      this.finishSide = run.x > 0 ? -1 : 1;
+      this.impact = 0.19 + 0.045 * run.smashed + 0.035 * run.hits;
+      const gate = tourWorld(run.stage?.world)?.castle;
+      if (!this.reduced) toss(
+        [0xffec7d, 0xffffff, gate?.[0] ?? 0x149aff, gate?.[1] ?? 0xff7044, run.hits ? 0xff7135 : 0xffcc00],
+        24 + run.smashed * 14, 5 + run.smashed,
+      );
     } else if (type === 'spring' || type === 'wide') {
       if (!run.build || run.route.length === 1) this.car.setPart(type);
       this.snap = 0.45;
       toss([type === 'spring' ? 0xffca00 : 0x149aff, 0xffffff], 23, 5);
     } else if (type === 'trickLand') toss([0x3affea, 0xffe433, 0xffffff], 32, 4.2);
-    else if (type === 'finish') toss(palette, 95, 8);
+    else if (type === 'finish' && !this.reduced) toss(palette, 95, 8);
     else if (type === 'land' || type === 'jump') toss([0xffffff, 0xffb000], 15, 3);
     else if (type === 'brick' || type === 'bank') toss([0xffc000, 0xffff88], type === 'bank' ? 12 : 4, 2.1);
     else if (type === 'boost') toss([0x11ffff, 0xffffff], 17, 3);
@@ -280,6 +288,18 @@ export class RallyScene {
     marks.instanceMatrix.needsUpdate = true;
   }
 
+  renderPhoto(run: RallyRun) {
+    const flecks = this.flecks.visible;
+    const wreckage = this.debris.root.visible;
+    this.flecks.visible = this.debris.root.visible = false;
+    try {
+      this.render(run, 0, false, false, true);
+    } finally {
+      this.flecks.visible = flecks;
+      this.debris.root.visible = wreckage;
+    }
+  }
+
   render(run: RallyRun, dt: number, lobby: boolean, studio = false, podium = false) {
     if (this.quality !== saveManager.profile.settings.highGraphics) this.resize();
     this.clock += dt;
@@ -301,29 +321,32 @@ export class RallyScene {
     const center = roadX(d, run.build?.course);
     const heading = roadYaw(d, run.build?.course);
     const cam = this.camera;
-    if (this.track.course !== run.build?.course) {
+    const world = run.stage?.world;
+    if (this.track.course !== run.build?.course || this.track.world !== world) {
       this.track.root.removeFromParent();
       this.track.dispose();
-      this.track = new Track(run.build?.course);
+      this.track = new Track(run.build?.course, world);
       this.world.add(this.track.root);
     }
     const biome = run.build?.course ?? 0;
-    const [horizon, zenith, key, rim] = skies[biome];
+    const [horizon, zenith, key, rim] = tourWorld(world)?.sky ?? skies[biome];
     const sky = this.sky.material.uniforms;
     sky.horizon.value.setHex(horizon);
     sky.zenith.value.setHex(zenith);
     sky.ice.value = biome === 1 ? 1 : 0;
-    sky.clock.value = t;
+    sky.night.value = world === 7 ? 2 : world === 5 ? 1 : 0;
+    sky.clock.value = this.reduced ? 0 : t;
     this.world.fog!.color.setHex(horizon);
     this.key.color.setHex(key);
     this.rim.color.setHex(rim);
     this.key.position.set(-6, 10, lobby || podium ? -6 : 6);
     this.rim.position.z = lobby || podium ? 5 : -5;
     this.car.configure(run.build?.design ?? STOCK);
-    this.car.sync(run, lobby);
+    // A tour fitting is parked like the garage, with all three modules attached.
+    this.car.sync(run, lobby && !(studio && run.stage));
     this.ghost.update(this.rival, run);
-    this.track.update(run, t, lobby);
-    this.islands.update(d, t, run.build?.course);
+    this.track.update(run, t, lobby, this.reduced);
+    this.islands.update(d, this.reduced ? 0 : t, run.build?.course, world);
     this.particles(run, dt);
     const trick = this.reduced ? 0 : run.trickProgress;
     const spin = trick * trick * (3 - 2 * trick) * Math.PI * 2;
@@ -351,15 +374,16 @@ export class RallyScene {
     if (podium) {
       this.finishAge += dt;
       const angle = -0.64 + (this.reduced ? 0 : 0.24 * (1 - Math.exp(-this.finishAge * 1.6)));
-      const radius = run.wings ? 9.45 : 7.96;
-      cam.fov = this.portrait ? clamp(43 / this.aspect, 56, 89) : clamp(75 / this.aspect, 43, 69);
+      const framing = podiumView(this.aspect, run.wings, run.wheels === 1);
+      const radius = framing.radius;
+      cam.fov = framing.fov;
       cam.position.set(x + radius * Math.sin(angle), 3.1, -d - radius * Math.cos(angle));
       this.view.set(x, 1.25, -d);
       cam.setViewOffset(
         cam.aspect,
         1,
-        this.portrait ? 0 : -cam.aspect * 0.185,
-        this.portrait ? 0.293 : 0,
+        cam.aspect * (0.5 - framing.x),
+        0.5 - framing.y,
         cam.aspect,
         1,
       );
@@ -387,17 +411,23 @@ export class RallyScene {
         this.portrait && run.wings
           ? clamp((run.offset - 5) / 11, 0, 1) * clamp((46 - run.offset) / 9, 0, 1)
           : 0;
-      const impact = !move || !run.smashed ? 0 : Math.sin(Math.PI * Math.min(1, run.smashAge / 0.6));
+      // Ease out over the blast, then lower beside the car on its run to the line.
+      // A one-wheel finish gets a wider side view to reveal the lost wheels.
+      const age = move && run.smashed ? run.smashAge : 0;
+      const impact = Math.sin(Math.PI * Math.min(1, age / 0.54)) * (0.62 + run.smashed * 0.2);
+      const reveal = 1 - Math.exp(-Math.max(0, age - 0.14) * 4.8);
+      const orbit = this.finishSide * reveal * (1.28 + run.hits * 0.66) * (this.portrait ? 0.68 : 1);
+      cam.fov += impact * 3.4 - reveal * 2;
       const depth =
-        (this.portrait ? clamp((5.28 + 0.8 * spread) / this.aspect, 9.25, 15.5) : 9.1) + impact * 0.95;
-      const height = (this.portrait ? 6.85 : 5.3) + y * 0.43;
+        (this.portrait ? clamp((5.28 + 0.8 * spread) / this.aspect, 9.25, 15.5) : 9.1) + impact * 0.95 - reveal * 0.8;
+      const height = (this.portrait ? 6.85 : 5.3) + y * 0.43 - reveal * (1.25 + run.hits * 0.31);
       const lead = this.portrait ? x : 0.72 * x + 0.28 * this.follow;
       const slope = (roadX(d + 13, run.build?.course) - roadX(d - 4, run.build?.course)) / 17;
       cam.position.set(
         center -
           slope * depth +
           lead * (this.portrait ? 0.89 + 0.09 * spread : 0.68) +
-          Math.sin(t * 74) * shake,
+          Math.sin(t * 74) * shake + orbit,
         height + Math.sin(t * 54) * shake + sink,
         -d + depth,
       );
@@ -405,7 +435,7 @@ export class RallyScene {
       // lift off the surface without bringing the whole bridge up with it.
       const pitch = Math.atan2(height - y * 0.42 - 1, depth) - T.MathUtils.degToRad(cam.fov) * 0.16;
       this.view.set(
-        center + slope * 9 + lead * (this.portrait ? 0.55 + 0.35 * spread : 0.38),
+        center + slope * 9 + lead * (this.portrait ? 0.55 + 0.35 * spread : 0.38) - orbit * 9 / depth,
         height - Math.tan(pitch) * (depth + 9),
         -d - 9,
       );

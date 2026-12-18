@@ -1,5 +1,6 @@
 import { Build, courses, STOCK } from './Workshop';
 import type { RallyResult } from './RallyRecords';
+import { raceSpeed, treasureBricks, trickSeconds, type TourStage } from './TourStages';
 
 export type Part = 'spring' | 'wide';
 export type Side = -1 | 1;
@@ -55,8 +56,9 @@ const openings = [
   [1, 0, -1, 0, 1, -1],
   [-1, 1, 1, -1, -1, 1],
 ];
-export function gateLane(course: number, stage: number, row: number) {
-  return openings[course][stage * 2 + row] * LANE;
+export function gateLane(course: number, stage: number, row: number, tour?: TourStage) {
+  const i = stage * 2 + row;
+  return tour ? tour.lanes[i] : openings[course][i] * LANE;
 }
 // Assign a complete row to one lane, including the seam between two red blocks.
 // The green opening owns the narrow border outside the two barrier hitboxes.
@@ -72,29 +74,39 @@ export function flight(d: number, stage: number, modern: boolean) {
   if (stage === 1) return Math.min(3.5, height * 1.65);
   return stage === 2 ? height * 0.65 : height;
 }
-export function courseItems(build: Build | null = { course: 0, design: STOCK }): TrackItem[] {
+export function courseItems(
+  build: Build | null = { course: 0, design: STOCK },
+  tour?: TourStage,
+  chassis = 0,
+): TrackItem[] {
   const items: TrackItem[] = [];
   const place = (d: number, x: number, kind: TrackItem['kind'] = 'brick', y = 0) =>
     items.push({ kind, d, x, y, used: false });
   for (let i = 0; i < 5; i++) place(6 + i * 3, 0);
   GATES.forEach((gate, i) => {
     const s = sideOfSpring(i);
-    for (let j = 0; j < 9; j++) {
-      const offset = 6 + 5 * j;
+    // Redistribute the extra pickups between the same endpoints. Both forks
+    // stay visible before selection and the last brick is before the merge.
+    const bonus = (part: string, slot: number) =>
+      tour ? (tour.route[i] === part ? 3 : 0) + (chassis === 2 ? treasureBricks[i * 2 + slot] : 0) : 0;
+    const airCount = 9 + bonus('S', 0),
+      groundCount = 17 + bonus('W', 1);
+    for (let j = 0; j < airCount; j++) {
+      const offset = 6 + (40 * j) / (airCount - 1);
       place(gate + offset, s * 3.5, 'brick', flight(offset, i, !!build));
     }
-    for (let j = 0; j < 17; j++) {
-      const offset = 5 + j * 2.75;
+    for (let j = 0; j < groundCount; j++) {
+      const offset = 5 + ((tour ? 41 : 44) * j) / (groundCount - 1);
       const wave = Math.sin(((offset - 5) * Math.PI) / (21 - (build?.course ?? 0) * 2));
       place(gate + offset, -s * (3.5 + wave * (1.3 + i * 0.25)));
     }
     if (build) {
       FENCES.forEach((offset, row) => {
-        const open = gateLane(build.course, i, row);
+        const open = gateLane(build.course, i, row, tour);
         for (const x of [-LANE, 0, LANE]) place(gate + offset, x, x === open ? 'boost' : 'barrier');
         for (let j = 1; j <= 3; j++) place(gate + offset - j * 3, open);
       });
-      if (i === 2) for (let j = 0; j < 4; j++) place(gate + 91 + j * 2.4, gateLane(build.course, i, 1));
+      if (i === 2) for (let j = 0; j < 4; j++) place(gate + 91 + j * 2.4, gateLane(build.course, i, 1, tour));
       return;
     }
     // Cross to the bonus strip or stay outside. The red blocks always leave room.
@@ -134,7 +146,9 @@ export class RallyRun {
     if (!this.build || this.nextFence >= this.route.length * 2) return null;
     const stage = Math.floor(this.nextFence / 2),
       row = this.nextFence % 2;
-    return GATES[stage] + FENCES[row] - this.d > 26 ? null : gateLane(this.build.course, stage, row);
+    return GATES[stage] + FENCES[row] - this.d > 26
+      ? null
+      : gateLane(this.build.course, stage, row, this.stage);
   }
   get guidance() {
     const lane = this.targetLane;
@@ -185,8 +199,12 @@ export class RallyRun {
     private readonly notify: (event: RunEvent) => void = () => {},
     readonly automatic = false,
     readonly build: Build | null = { course: 0, design: STOCK },
+    readonly stage?: TourStage,
+    readonly chassis: number = 0,
   ) {
-    this.items = courseItems(build);
+    if (stage && build?.course !== stage.course)
+      this.build = { course: stage.course, design: build?.design ?? STOCK };
+    this.items = courseItems(this.build, stage, chassis);
   }
 
   get waitingGate() {
@@ -213,6 +231,10 @@ export class RallyRun {
   get trickArmed() {
     return this.trickStart >= 0;
   }
+  get trickPoints() {
+    const i = this.currentTerrain;
+    return TRICK.points + (this.stage && i >= 0 && this.stage.route[i] === this.route[i] ? 120 : 0);
+  }
   get canTrick() {
     return !!this.trickName && !this.trickArmed && this.offset >= TRICK.open && this.offset <= TRICK.close;
   }
@@ -238,8 +260,25 @@ export class RallyRun {
   get crashed() {
     return this.hits >= 3;
   }
+  private repaired = false;
+  get canRepair() {
+    return !!this.stage && !this.repaired && this.crashed && !this.finished && !this.tourFailure;
+  }
+  repairWheel() {
+    if (!this.canRepair) return false;
+    this.repaired = true;
+    this.hits = 2;
+    this.slow = 0.9;
+    return true;
+  }
+  get tourFailure(): '' | '超时' | '碰撞超限' {
+    const main = this.stage?.targets[0];
+    if (main?.kind === 'time' && Math.round(this.time * 100) > main.value * 100) return '超时';
+    if (main?.kind === 'hits' && this.hits > main.value) return '碰撞超限';
+    return '';
+  }
   get over() {
-    return this.finished || this.crashed;
+    return this.finished || this.crashed || !!this.tourFailure;
   }
   get score() {
     return Math.round(
@@ -294,8 +333,30 @@ export class RallyRun {
       seconds -= dt;
     }
   }
+  private get slot() {
+    return this.currentTerrain * 2 + Number(this.part === 'wide');
+  }
+  private tourSpeed(stage: TourStage, base: number) {
+    if (this.lane) {
+      // On the recommended route, spring modules catch a tailwind and
+      // ground modules keep their speed on the slower sand/water/mines.
+      if (stage.route[this.currentTerrain] === this.route[this.currentTerrain]) {
+        if (this.onSand) base += 5.7;
+        else if (this.air > 0) base += 2.8;
+      }
+      if (this.chassis === 2) base -= 0.55;
+      if (this.chassis === 3 && this.offset < BRIDGE.land && !this.trickArmed) base -= 0.8;
+    }
+    const racing = this.chassis === 1 && this.lane ? raceSpeed[this.slot] : 0;
+    const speed = base * stage.speed + racing + (this.boost ? 3 : 0);
+    // The second opening is only 19 m away. Leave enough time for a touch
+    // and a full two-lane move, including ice drift at low frame rates.
+    if (this.targetLane !== null) return Math.min(speed, stage.course === 1 ? 13.6 : 14.8);
+    return Math.min(speed, 18.5);
+  }
   private step(dt: number) {
-    if (this.speed > 0.01 || this.d === 0) this.time += dt;
+    if (this.speed > 0.01 || this.d === 0 || this.stage?.targets[0].kind === 'time') this.time += dt;
+    if (this.tourFailure) return;
     const gate = this.waitingGate;
     if (gate >= 0 && this.automatic) this.pending = gate === 2 ? 1 : -1;
     const oldD = this.d;
@@ -308,19 +369,25 @@ export class RallyRun {
         : 8.3 + this.route.length * 0.36;
     let cruising = this.slow ? 3 : base + (this.boost ? 4.6 : 0);
     if (this.build && !this.slow) {
-      cruising =
-        (base +
-          (this.route[0] === 'W' && this.onSand ? 0.65 : 0) +
-          (this.float && this.onSand ? 0.8 : 0) +
-          (this.turbine ? 2.5 : 0) +
-          (this.wings && this.air ? 1.5 : 0)) *
-          courses[this.build.course].speed +
-        (this.boost ? 3 : 0);
+      const drive =
+        base +
+        (this.route[0] === 'W' && this.onSand ? 0.65 : 0) +
+        (this.float && this.onSand ? 0.8 : 0) +
+        (this.turbine ? 2.5 : 0) +
+        (this.wings && this.air ? 1.5 : 0);
+      cruising = this.stage
+        ? this.tourSpeed(this.stage, drive)
+        : drive * courses[this.build.course].speed + (this.boost ? 3 : 0);
       if (this.hits === 2) cruising *= 0.89;
-      if (this.nextFence === 0 && this.targetLane !== null && this.build.course === 0) cruising *= 0.76;
+      if (
+        this.nextFence === 0 &&
+        this.targetLane !== null &&
+        (this.stage ? this.stage.id < 3 : this.build.course === 0)
+      )
+        cruising *= 0.76;
     }
     this.speed += (cruising - this.speed) * (1 - Math.exp(-dt * 6));
-    // A player who hasn't made a choice can still read both signs. The timer stops once the car is stationary.
+    // Stop at the signs for undecided players. A mandatory time trial keeps counting down.
     if (gate >= 0 && !this.pending) {
       this.speed = Math.min(this.speed, Math.max(0, (this.fitDistance - FIT.stop) * 2));
     }
@@ -373,8 +440,8 @@ export class RallyRun {
       if (this.trickArmed && at(BRIDGE.land)) {
         this.trickStart = -1;
         this.tricks++;
-        this.bank += TRICK.points;
-        this.boost = 1.1;
+        this.bank += this.trickPoints;
+        this.boost = 1.1 + (this.stage && this.chassis === 3 ? trickSeconds[this.slot] : 0);
         this.notify('trickLand');
       }
       if (at(this.build ? EXIT : BRIDGE.merge)) {
@@ -392,7 +459,7 @@ export class RallyRun {
       const stage = Math.floor(this.nextFence / 2),
         row = this.nextFence % 2;
       if (this.nextFence < 6 && this.d + ROW_MARGIN >= GATES[stage] + FENCES[row]) {
-        crossed = crossedLane(this.x, gateLane(this.build.course, stage, row));
+        crossed = crossedLane(this.x, gateLane(this.build.course, stage, row, this.stage));
         this.nextFence++;
       }
       if (!this.smashed && this.d >= CASTLE - 1.55) {
@@ -407,13 +474,8 @@ export class RallyRun {
       const margin = item.kind === 'brick' ? 0.35 : ROW_MARGIN;
       if (item.d > this.d + margin) break;
       this.nextItem++;
-      const radius = this.magnet
-        ? 3.7
-        : this.build && this.route[0] === 'W'
-          ? 1.85
-          : this.onSand
-            ? 1.65
-            : 1.4;
+      let radius = this.magnet ? 3.7 : this.build && this.route[0] === 'W' ? 1.85 : this.onSand ? 1.65 : 1.4;
+      if (this.stage && this.chassis === 1 && !this.magnet) radius -= 0.18;
       const missed =
         item.kind === 'brick'
           ? Math.abs(this.x - item.x) > radius

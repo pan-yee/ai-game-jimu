@@ -1,6 +1,6 @@
 import { Workshop, equipment } from '../rally/Workshop';
 import { challengeHash, parseChallenge, RallyRecords, RallyResult } from '../rally/RallyRecords';
-import { RallyRun, RunEvent, Part, TRICK } from '../rally/RallyRun';
+import { RallyRun, RunEvent, Part, LENGTH } from '../rally/RallyRun';
 import { RaceTouch } from '../rally/RaceTouch';
 import { RallyHud } from './RallyHud';
 import { audioManager as sound } from '../audio/AudioManager';
@@ -10,6 +10,20 @@ import { ink, sun } from './RallyPaint';
 import { MiniCampaign } from './MiniCampaign';
 import { NativeSurface, RallyScene } from '../rally/RallyScene';
 import { RallyFallback } from './RallyFallback';
+import {
+  TourSeason,
+  cupStage,
+  legStage,
+  readCup,
+  skins,
+  type TourMode,
+  type Payout,
+} from '../rally/TourSeason';
+import { freeRide, stages, type TourStage } from '../rally/TourStages';
+import { FinishReplay } from '../rally/FinishReplay';
+import { TimeTrial } from '../rally/TimeTrial';
+import { MiniTour } from './MiniTour';
+import { MiniEvents, type EventPage } from './MiniEvents';
 
 type Info = {
   windowWidth?: number;
@@ -29,6 +43,7 @@ type Point = {
   pageY?: number;
 };
 type TouchEvent = { touches?: Point[]; changedTouches?: Point[] };
+type Query = { rally?: string; cup?: string };
 interface Host {
   createCanvas(): HTMLCanvasElement;
   createImage?(): HTMLImageElement;
@@ -41,12 +56,12 @@ interface Host {
   onTouchEnd(fn: (event?: TouchEvent) => void): void;
   onTouchCancel?(fn: (event?: TouchEvent) => void): void;
   onHide?(fn: () => void): void;
-  onShow?(fn: (e?: { query?: { rally?: string } }) => void): void;
+  onShow?(fn: (e?: { query?: Query }) => void): void;
   createInnerAudioContext?(): { src: string; loop: boolean; volume: number; play(): void; pause(): void };
   createWebAudioContext?(): AudioContext;
   getMenuButtonBoundingClientRect?(): { left: number; bottom: number };
   shareAppMessage?(opts: { title: string; imageUrl: string; query: string; fail: () => void }): void;
-  getLaunchOptionsSync?(): { query?: { rally?: string } };
+  getLaunchOptionsSync?(): { query?: Query };
   showToast?(options: { title: string; icon: 'none' }): void;
   getClipboardData?(options: { success: (result: { data: string }) => void; fail: () => void }): void;
   setClipboardData?(options: { data: string; fail: () => void }): void;
@@ -58,6 +73,8 @@ interface Platform {
   vibrateShort(): void;
 }
 type Screen =
+  | EventPage
+  | 'replay'
   | 'stats'
   | 'garage'
   | 'daily'
@@ -122,6 +139,17 @@ export function startMiniRally(pm: Platform) {
     setItem: (key: string, value: string) => pm.setStorage(key, value),
   };
   const workshop = new Workshop(store);
+  const season = new TourSeason(store);
+  let award: Payout | null = null;
+  let mode: TourMode | undefined;
+  let leg = 0,
+    week = season.week,
+    selectedStage = season.next;
+  let weeklyTrial: TimeTrial | undefined;
+  let duel: ReturnType<typeof readCup> = null;
+  let replay = new FinishReplay();
+  let sample: RallyRun | undefined;
+  let pasteRequest = 0;
   const save = new SaveManager(store);
   // RallyScene reads quality and shake from the shared profile on every draw.
   saveManager.profile = save.profile;
@@ -156,9 +184,11 @@ export function startMiniRally(pm: Platform) {
     pickup = 0;
   let preview: Part = 'wide';
   let challenge: RallyResult | null = null;
+  let launchCup = '';
   try {
-    const code = api.getLaunchOptionsSync?.()?.query?.rally;
-    if (code) challenge = parseChallenge('rally=' + code);
+    const query = api.getLaunchOptionsSync?.()?.query;
+    if (query?.rally) challenge = parseChallenge('rally=' + query.rally);
+    else if (typeof query?.cup === 'string') launchCup = query.cup;
   } catch {
     /* no launch parameters */
   }
@@ -168,6 +198,8 @@ export function startMiniRally(pm: Platform) {
   let records = new RallyRecords('manual', store, currentBuild()?.course);
   run = new RallyRun(undefined, false, currentBuild());
   const hud = new RallyHud(c, records, workshop, {
+    tour: () => (mode ? openPage(mode) : openTour(season.next)),
+    replay: playReplay,
     garage() {
       hud.draft = workshop.build.design;
       change('garage');
@@ -261,6 +293,85 @@ export function startMiniRally(pm: Platform) {
       home();
     },
   });
+  const tour = new MiniTour(hud, season, openTour, (id) => raceWith(stages[id]), home, openPage, playReplay);
+  const events = new MiniEvents(hud, season, {
+    open: openPage,
+    home,
+    launch: launchEvent,
+    replay: playReplay,
+    equip(id) {
+      if (state !== 'closet' || !season.purchase(id)) return;
+      workshop.save({ ...workshop.build, design: skins[id].design }, true);
+      fx(() => sound.playGarageSnap());
+      home();
+    },
+    copy() {
+      if (events.refresh() || !season.cup) return toast('周赛已更新，需先完成本周比赛');
+      if (!api.setClipboardData) return toast('当前平台不支持复制');
+      try {
+        api.setClipboardData({ data: season.cup, fail: () => toast('复制失败，请重试') });
+      } catch {
+        toast('复制失败，请重试');
+      }
+    },
+    paste() {
+      if (!api.getClipboardData) return toast('当前平台不支持粘贴');
+      const request = ++pasteRequest;
+      try {
+        api.getClipboardData({
+          success({ data }) {
+            if (state !== 'weekly' || request !== pasteRequest) return;
+            events.receive(data);
+            schedule();
+          },
+          fail: () => toast('未读到周赛码'),
+        });
+      } catch {
+        toast('未读到周赛码');
+      }
+    },
+  });
+
+  function clearRace() {
+    mode = weeklyTrial = sample = undefined;
+    duel = null;
+    leg = 0;
+    award = null;
+    replay = new FinishReplay();
+  }
+
+  function openPage(page: EventPage) {
+    if (challenge) return;
+    if (page === 'tour') return openTour(selectedStage);
+    clearRace();
+    events.note = '';
+    events.refresh();
+    const stage =
+      page === 'weekly' ? freeRide(cupStage(season.week)) : page === 'endless' ? legStage(0) : undefined;
+    run = new RallyRun(undefined, false, workshop.build, stage, page === 'endless' ? season.chassis : 0);
+    fallback?.reset();
+    scene3d?.scene.reset();
+    change(page);
+  }
+
+  function acceptCup(input: string) {
+    if (challenge || !['lobby', 'tour', 'weekly', 'endless', 'closet'].includes(state)) return;
+    openPage('weekly');
+    events.receive('cup=' + input);
+  }
+
+  function openTour(id: number) {
+    const stage = stages[id];
+    if (challenge || !stage) return;
+    clearRace();
+    selectedStage = id;
+    season.refresh();
+    // Preview the real stage without saving its base course over the player's free race.
+    run = new RallyRun(undefined, false, workshop.build, stage, season.chassis);
+    fallback?.reset();
+    scene3d?.scene.reset();
+    if (state !== 'tour') change('tour');
+  }
 
   function toast(title: string) {
     api.showToast?.({ title, icon: 'none' });
@@ -351,6 +462,7 @@ export function startMiniRally(pm: Platform) {
     }
   }
   function change(next: Screen) {
+    pasteRequest++;
     state = next;
     age = 0;
     last = undefined;
@@ -370,7 +482,7 @@ export function startMiniRally(pm: Platform) {
     switch (name) {
       case 'spring':
       case 'wide':
-        records.choose(name, run.route.length - 1);
+        if (!run.stage) records.choose(name, run.route.length - 1);
         if (run.lastPerfect) say('完美拼装 · 加速！', 1.1);
         else if (run.build && run.route.length > 1) say(equipment(run.route) + '！', 1.35);
         else say(name === 'spring' ? '弹簧就位 · 准备起跳' : '宽胎就位 · 沙地寻宝', 1.4);
@@ -379,13 +491,14 @@ export function startMiniRally(pm: Platform) {
         break;
       case 'jump':
         if (run.trickArmed) say(run.trickName + '！');
-        else say(
-          !run.build || run.currentTerrain === 0
-            ? '飞越断桥！'
-            : run.wings && run.currentTerrain === 1
-              ? '滑翔翼展开！'
-              : '涡轮起飞！',
-        );
+        else
+          say(
+            !run.build || run.currentTerrain === 0
+              ? '飞越断桥！'
+              : run.wings && run.currentTerrain === 1
+                ? '滑翔翼展开！'
+                : '涡轮起飞！',
+          );
         fx(() => sound.playSpringBoing());
         break;
       case 'land':
@@ -395,20 +508,21 @@ export function startMiniRally(pm: Platform) {
         say(run.trickName + '就绪！', 0.9);
         break;
       case 'trickLand':
-        say('特技成功 +' + TRICK.points + ' · 加速！');
+        say('特技成功 +' + run.trickPoints + ' · 加速！');
         fx(() => sound.playPerfectParry());
         if (!settings.sfxVolume || !api.createWebAudioContext) pm.vibrateShort();
         break;
       case 'sand':
         if (run.trickArmed) say(run.trickName + '！');
-        else say(
-          run.magnet
-            ? '磁铁启动 · 自动吸附'
-            : run.float
-              ? '浮筒入水 · 乘浪寻宝'
-              : '沿金砖路线开，连续收集加分',
-          1.6,
-        );
+        else
+          say(
+            run.magnet
+              ? '磁铁启动 · 自动吸附'
+              : run.float
+                ? '浮筒入水 · 乘浪寻宝'
+                : '沿金砖路线开，连续收集加分',
+            1.6,
+          );
         break;
       case 'brick':
       case 'bank':
@@ -441,9 +555,46 @@ export function startMiniRally(pm: Platform) {
     }
   }
   function start() {
+    if (mode === 'weekly' || mode === 'endless') launchEvent(false);
+    else raceWith(run.stage);
+  }
+
+  function launchEvent(nextLeg: boolean) {
+    const kind = state === 'weekly' || state === 'endless' ? state : mode;
+    if (challenge || (kind !== 'weekly' && kind !== 'endless')) return;
+    events.refresh();
+    if (kind === 'weekly') {
+      week = season.week;
+      raceWith(freeRide(cupStage(week)), kind);
+      return;
+    }
+    if (nextLeg && (state !== 'result' || !award?.stars)) return;
+    leg = nextLeg ? leg + 1 : 0;
+    raceWith(legStage(leg), kind, nextLeg ? run.hits : 0);
+  }
+
+  function raceWith(stage?: TourStage, kind: TourMode = 'tour', damage = 0) {
+    if (stage && (challenge || (kind === 'tour' && !season.unlocked(stage.id)))) return;
     workshop.refresh();
-    run = new RallyRun(event, false, currentBuild());
-    records.start(!!challenge);
+    award = null;
+    mode = stage ? kind : undefined;
+    sample = weeklyTrial = undefined;
+    duel = null;
+    replay = new FinishReplay();
+    if (stage) {
+      season.refresh();
+      run = new RallyRun(event, false, workshop.build, stage, mode === 'weekly' ? 0 : season.chassis);
+      if (mode === 'tour') selectedStage = stage.id;
+      if (mode === 'endless') run.hits = damage;
+      if (mode === 'weekly') {
+        weeklyTrial = new TimeTrial(stage.course, { getItem: () => null, setItem: () => {} });
+        weeklyTrial.begin();
+        duel = readCup(events.opponent, week);
+      }
+    } else {
+      run = new RallyRun(event, false, currentBuild());
+      records.start(!!challenge);
+    }
     pickup = noticeUntil = 0;
     fallback?.reset();
     scene3d?.scene.reset();
@@ -451,6 +602,7 @@ export function startMiniRally(pm: Platform) {
     change('race');
   }
   function home() {
+    clearRace();
     campaign?.dispose();
     campaign = undefined;
     fallback?.reset();
@@ -461,6 +613,20 @@ export function startMiniRally(pm: Platform) {
     scene3d?.scene.reset();
     scene3d?.scene.preview(preview);
     change('lobby');
+  }
+  function playReplay() {
+    if (state !== 'result' || !replay.ready) return;
+    replay.begin();
+    fallback?.reset();
+    scene3d?.scene.reset();
+    change('replay');
+  }
+  function stopReplay() {
+    if (state !== 'replay') return;
+    sample = undefined;
+    scene3d?.scene.reset();
+    fallback?.reset();
+    change('result');
   }
   function pause() {
     if (state === 'race') change('paused');
@@ -521,16 +687,25 @@ export function startMiniRally(pm: Platform) {
   function render(dt: number) {
     const lobby =
       state === 'lobby' ||
+      state === 'tour' ||
+      state === 'weekly' ||
+      state === 'endless' ||
+      state === 'closet' ||
       state === 'book' ||
       state === 'stats' ||
       state === 'daily' ||
       state === 'garage' ||
       state === 'settings';
     hud.buttons.length = 0;
+    const shown = sample ?? run;
+    const rival = state === 'race' && duel ? duel.replay(run.time) : null;
     if (scene3d) {
       try {
         if (campaign) campaign.render(dt);
-        else scene3d.scene.render(run, dt, lobby);
+        else {
+          scene3d.scene.setGhost(rival);
+          scene3d.scene.render(shown, dt, lobby);
+        }
         c.drawImage(scene3d.surface.canvas, 0, 0, w, h);
       } catch (err) {
         console.warn('Cannot composite WebGL2 canvas, using Canvas 2D', err);
@@ -546,7 +721,7 @@ export function startMiniRally(pm: Platform) {
     }
     if (!scene3d) {
       fallback ??= new RallyFallback(c, api.createImage?.bind(api));
-      fallback.render(w, h, run, lobby, preview, angle, dt);
+      fallback.render(w, h, shown, lobby, preview, angle, dt, rival);
     }
     if (campaign) {
       campaign.overlay();
@@ -554,8 +729,25 @@ export function startMiniRally(pm: Platform) {
     }
     switch (state) {
       case 'lobby':
-        hud.home(preview, clock, challenge, !!scene3d);
+        hud.home(preview, clock, challenge, !!scene3d, season.next + 1);
         break;
+      case 'tour':
+        tour.map(age, run.stage!);
+        break;
+      case 'weekly':
+      case 'endless':
+      case 'closet':
+        events.page(age, state);
+        break;
+      case 'replay': {
+        const { left, toolsRight, top } = hud.view,
+          u = hud.u;
+        const width = Math.min(146 * u, toolsRight - left - 78 * u);
+        hud.badge(left + width / 2, top + 18 * u, width, 34 * u);
+        hud.text('终点冲刺 · 回放', left + width / 2, top + 18 * u, 14, '#fff', 0, width - 6 * u);
+        hud.button('跳过', toolsRight - 35 * u, top + 18 * u, 70 * u, 36 * u, stopReplay, 'dark', 15);
+        break;
+      }
       case 'daily':
         hud.daily(age);
         break;
@@ -564,13 +756,38 @@ export function startMiniRally(pm: Platform) {
         break;
       case 'ending':
       case 'race':
-        hud.race(run, clock < noticeUntil ? notice : '', clock - noticeAt, pickup / 0.22, drive.held(run));
+        hud.race(
+          run,
+          clock < noticeUntil ? notice : '',
+          clock - noticeAt,
+          pickup / 0.22,
+          drive.held(run),
+          mode === 'endless'
+            ? '第 ' +
+                (leg + 1) +
+                ' 棒 · ' +
+                Math.floor(leg * LENGTH + run.d) +
+                ' 米 · 损伤 ' +
+                run.hits +
+                '/3'
+            : mode === 'weekly'
+              ? rival
+                ? '周赛幽灵车 · ' +
+                  (rival.d > run.d ? '落后 ' : '领先 ') +
+                  Math.abs(run.d - rival.d).toFixed(1) +
+                  ' 米'
+                : '周赛 · 标准底盘'
+              : '',
+        );
         break;
       case 'result':
-        hud.result(age, run, previous, newBest, challenge);
+        if (mode === 'weekly' || mode === 'endless')
+          events.result(age, run, mode, award, leg, week, !!replay.ready, duel?.goal);
+        else if (run.stage) tour.result(age, run, award, !!replay.ready);
+        else hud.result(age, run, previous, newBest, challenge, !!replay.ready);
         break;
       case 'paused':
-        hud.pause(age, !!run.build);
+        hud.pause(age, !!run.build, run.stage, mode);
         break;
       case 'settings':
         options();
@@ -601,23 +818,44 @@ export function startMiniRally(pm: Platform) {
     last = now;
     age += dt;
     clock += dt;
-    if (state === 'race') {
+    if (state === 'replay') {
+      const frame = replay.advance(dt);
+      sample = frame.sample;
+      if (frame.hit) {
+        scene3d?.scene.effect('hit', sample);
+        fallback?.effect('hit');
+      }
+      if (frame.smash) {
+        scene3d?.scene.effect('smash', sample);
+        fallback?.effect('smash');
+        fx(() => sound.playRallyImpact('smash'));
+      }
+      if (frame.done) stopReplay();
+    } else if (state === 'race') {
       const held = drive.held(run);
       if (held && !run.build) run.steer(run.x + held * 2.2);
       pickup = Math.max(0, pickup - dt);
       run.advance(dt);
+      replay.capture(run);
+      weeklyTrial?.record(run);
       if (run.over) change('ending');
     } else if (state === 'ending') {
       if (run.smashed) run.smashAge += dt;
       if (age >= (run.build ? (run.finished ? 0.62 : 0.78) : 0)) {
-        if (!run.finished) records.crash(run.d, run.time);
-        hud.earned =
-          !!run.build &&
-          run.finished &&
-          workshop.complete(run.build.course, run.bricks, run.boosts, run.hits);
-        previous = records.last;
-        newBest = run.finished && !run.crashed && records.finish(run.result).newBest;
-        if (run.finished) {
+        if (run.stage && mode) {
+          events.refresh();
+          weeklyTrial?.finish(run);
+          award = season.settle(run, mode, weeklyTrial?.exportReplay(), leg * LENGTH, week);
+        } else {
+          if (!run.finished) records.crash(run.d, run.time);
+          hud.earned =
+            !!run.build &&
+            run.finished &&
+            workshop.complete(run.build.course, run.bricks, run.boosts, run.hits);
+          previous = records.last;
+          newBest = run.finished && !run.crashed && records.finish(run.result).newBest;
+        }
+        if (run.stage ? award?.stars : run.finished) {
           scene3d?.scene.effect('finish', run);
           fallback?.effect('finish');
           fx(() => sound.playFanfare('victory'));
@@ -629,6 +867,7 @@ export function startMiniRally(pm: Platform) {
     render(dt);
     if (
       state === 'ending' ||
+      state === 'replay' ||
       state === 'race' ||
       state === 'lobby' ||
       state === 'campaign' ||
@@ -643,13 +882,14 @@ export function startMiniRally(pm: Platform) {
     if (!visible) return;
     unlock();
     const screen = state;
-    const points = e.changedTouches?.length ? e.changedTouches : e.touches ?? [];
+    const points = e.changedTouches?.length ? e.changedTouches : (e.touches ?? []);
     for (const p of points) {
       // Some hosts only send the complete list. Do not replay older presses.
       const id = p.identifier ?? -1;
       if (fingers.has(id)) continue;
       fingers.add(id);
-      const x = sx(p), y = sy(p);
+      const x = sx(p),
+        y = sy(p);
       if (hud.tap(x, y, id)) {
         if (state === 'race' && run.waitingGate >= 0) drive.cancel();
         fx(() => sound.playUiClick());
@@ -662,7 +902,7 @@ export function startMiniRally(pm: Platform) {
   });
   api.onTouchMove((e) => {
     if (!visible) return;
-    const points = e.changedTouches?.length ? e.changedTouches : e.touches ?? [];
+    const points = e.changedTouches?.length ? e.changedTouches : (e.touches ?? []);
     for (const p of points) {
       const id = p.identifier ?? -1;
       if (campaign) campaign.move(sx(p), sy(p), p.identifier);
@@ -709,7 +949,9 @@ export function startMiniRally(pm: Platform) {
     music();
   });
   api.onShow?.((e) => {
-    if (state === 'lobby' && e?.query?.rally) {
+    if (state === 'weekly' || (mode === 'weekly' && state === 'result')) events.refresh();
+    if (typeof e?.query?.cup === 'string') acceptCup(e.query.cup);
+    else if (state === 'lobby' && e?.query?.rally) {
       const incoming = parseChallenge('rally=' + e.query.rally);
       if (incoming) {
         challenge = incoming;
@@ -723,6 +965,7 @@ export function startMiniRally(pm: Platform) {
   });
   resize();
   scene3d = makeScene(api, canvas, w, h, ratio);
+  if (launchCup) acceptCup(launchCup);
   render(0);
   schedule();
 }

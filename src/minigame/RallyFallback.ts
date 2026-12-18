@@ -1,5 +1,6 @@
 import { spriteIndex, paints, STOCK } from '../rally/Workshop';
-import { drawTrack, drawTrick } from '../rally/CanvasTrack';
+import { drawTrack, drawTrick, drawChassis } from '../rally/CanvasTrack';
+import type { GhostFrame } from '../rally/TimeTrial';
 import { Part, RallyRun, RunEvent, clamp } from '../rally/RallyRun';
 
 // Only needed if the host rejects offscreen WebGL2 or cannot composite it.
@@ -63,7 +64,16 @@ export class RallyFallback {
     }
   }
 
-  render(w: number, h: number, run: RallyRun, lobby: boolean, preview: Part, angle: number, dt: number) {
+  render(
+    w: number,
+    h: number,
+    run: RallyRun,
+    lobby: boolean,
+    preview: Part,
+    angle: number,
+    dt: number,
+    ghost: GhostFrame | null = null,
+  ) {
     const c = this.c;
     this.clock += dt;
     this.snap = Math.max(0, this.snap - dt);
@@ -74,7 +84,7 @@ export class RallyFallback {
         ? undefined
         : fleet
           ? this.fleet
-          : run.build && lobby && run.build.design !== STOCK
+          : run.build && lobby && (run.build.design !== STOCK || run.chassis)
             ? undefined
             : this.cars;
     const center = wide ? w * 0.685 : w / 2;
@@ -92,7 +102,7 @@ export class RallyFallback {
       clamp(4 - Math.round(run.yaw * 4), 0, 7);
     const frame = lobby ? frameLobby : frameRace;
     try {
-      if (lobby && art && bg && !run.build?.course) {
+      if (lobby && art && bg && !run.stage && !run.build?.course) {
         c.drawImage(bg, 0, 0, w, h);
         for (let i = 0; i < 12; i++) {
           const px = (((i * 101 + 0.8 * this.clock) % 139) / 139) * w,
@@ -111,6 +121,9 @@ export class RallyFallback {
           0.08 * Math.sin(this.clock * 1.4 + angle),
           this.clock,
           !!art,
+          false,
+          false,
+          ghost,
         );
       if (art) {
         c.save();
@@ -134,6 +147,12 @@ export class RallyFallback {
             const scale = size / 27;
             c.scale(scale, scale);
             c.drawImage(art, (id % 14) * 192, Math.floor(id / 14) * 144, 192, 144, -96, -72, 192, 144);
+            if (run.chassis) {
+              c.save();
+              c.scale(27, 27);
+              drawChassis(c, run.chassis);
+              c.restore();
+            }
             const roof = run.route ? (run.wheels === 1 ? -44 : -36) : -22;
             for (let i = 0; i < 15; i++)
               for (let n = 0; n < +run.build.design[i + 1]; n++) {
@@ -163,7 +182,20 @@ export class RallyFallback {
     } catch {
       if (fleet) this.fleet = undefined;
       else this.cars = undefined;
-      drawTrack(c, w, h, run, lobby, preview, 0.08 * Math.sin(this.clock * 1.4 + angle), this.clock);
+      drawTrack(
+        c,
+        w,
+        h,
+        run,
+        lobby,
+        preview,
+        0.08 * Math.sin(this.clock * 1.4 + angle),
+        this.clock,
+        false,
+        false,
+        false,
+        ghost,
+      );
     }
     for (let i = this.pieces.length - 1; i >= 0; i--) {
       const p = this.pieces[i];

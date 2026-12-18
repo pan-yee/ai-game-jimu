@@ -150,7 +150,16 @@ export class AudioManager {
     }
   }
 
+  private rewardPaused = false;
+  public pauseForReward(paused: boolean): void {
+    this.rewardPaused = paused;
+    if (!this._currentTrack) return;
+    if (paused) this._bgmElements[this._currentTrack]?.pause();
+    else if (this._unlocked) this._ensurePlay(this._currentTrack);
+  }
+
   private _ensurePlay(track: BgmTrackId): void {
+    if (this.rewardPaused) return;
     let el = this._bgmElements[track];
     if (!el) {
       el = new Audio(BGM_PATHS[track]);

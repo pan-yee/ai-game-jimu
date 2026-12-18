@@ -357,6 +357,78 @@ function awardKit(level: number) {
   return p.bake(...tail);
 }
 
+// The mount points are on the chassis, not the breakaway mudguards. Keep the
+// centre clear for the player's roof, the medal, and both rear modules.
+function speedKit(p: Pieces, s: number) {
+  const cyan = 0x00ebff, blue = 0x006adf;
+  // A low intake with a dark throat and contrasting vanes on each shoulder.
+  p.box(INK, [s * 1.12, 1.02, -0.02], [0.72, 0.3, 0.79], 0.048);
+  p.box(blue, [s * 1.24, 1.155, -0.02], [0.79, 0.14, 0.88], 0.037);
+  p.box(cyan, [s * 1.27, 1.238, -0.02], [0.72, 0.065, 0.87], 0.023);
+  for (const z of [-0.24, 0, 0.24]) {
+    p.box(ICE, [s * 1.505, 1.015, z], [0.072, 0.206, 0.063], 0, [-0.39, 0, 0]);
+    p.box(INK, [s * 1.248, 1.275, z], [0.447, 0.04, 0.112], 0, [0, -s * 0.25, 0]);
+  }
+  // Splitter and swept rear winglets have the same white end stripes.
+  p.box(INK, [s * 0.63, 0.297, -1.667], [1.26, 0.118, 0.284], 0.023);
+  p.box(cyan, [s * 0.63, 0.368, -1.724], [1.26, 0.057, 0.208]);
+  p.box(IVORY, [s * 1.04, 0.396, -1.727], [0.127, 0.031, 0.221]);
+  p.box(blue, [s * 1.217, 0.416, -1.702], [0.12, 0.231, 0.246], 0.026, [0.22, 0, 0]);
+  const sweep: XYZ = [0, -s * 0.27, s * 0.1];
+  p.box(INK, [s * 0.93, 1.134, 1.543], [0.22, 0.22, 0.306]);
+  p.box(blue, [s * 1.209, 1.15, 1.78], [0.879, 0.16, 0.359], 0, sweep);
+  p.box(cyan, [s * 1.209, 1.227, 1.78], [0.879, 0.083, 0.362], 0.018, sweep);
+  p.box(IVORY, [s * 1.414, 1.298, 1.838], [0.123, 0.024, 0.362], 0, sweep);
+  p.box(cyan, [s * 1.608, 1.252, 1.889], [0.112, 0.42, 0.422], 0.03, [0.24, 0, -s * 0.18]);
+}
+
+function treasureKit(p: Pieces, s: number) {
+  const brass = 0xbd5b0c, emerald = 0x00f599;
+  // Twin brass lockboxes. The jewel on the latch faces outwards and another
+  // faces the chase camera, so the silhouette reads from either direction.
+  const x = s * 1.145, z = -1.15;
+  p.box(INK, [s * 0.776, 1.025, z], [0.32, 0.31, 0.54]);
+  p.box(INK, [x, 1.171, z], [0.905, 0.128, 0.822], 0.036);
+  p.box(brass, [x, 1.413, z], [0.88, 0.392, 0.798], 0.04);
+  p.box(INK, [x, 1.573, z], [0.911, 0.087, 0.841]);
+  p.box(GOLD, [x, 1.719, z], [0.925, 0.238, 0.844], 0.057);
+  for (const dir of [-1, 1]) {
+    const band = x + dir * 0.313;
+    p.box(LEMON, [band, 1.495, z], [0.117, 0.695, 0.873], 0.021);
+    p.disc(GOLD, [band, 1.879, z], 0.1, 0.091, 'y', 10);
+    p.box(INK, [x, 1.516, z + dir * 0.446], [0.252, 0.252, 0.07], 0, [0, 0, 0.785]);
+    p.box(emerald, [x, 1.516, z + dir * 0.491], [0.154, 0.154, 0.036], 0, [0, 0, 0.785]);
+  }
+  p.box(INK, [s * 1.62, 1.523, z], [0.09, 0.299, 0.299], 0, [0.785, 0, 0]);
+  p.box(emerald, [s * 1.675, 1.523, z], [0.05, 0.193, 0.193], 0, [0.785, 0, 0]);
+}
+
+function stuntKit(p: Pieces, s: number) {
+  const lime = 0xadff19, violet = 0x7427cd;
+  // Roll hoops run outside the roof studs, straddling the unfolded wings.
+  const x = s * 0.829;
+  for (const dir of [-1, 1]) {
+    const z = -0.133 + dir * 0.988;
+    p.box(INK, [s * 0.742, 1.036, z], [0.349, 0.258, 0.292]);
+    p.box(lime, [x, 1.483, z], [0.156, 0.79, 0.168], 0.037);
+    p.box(violet, [x, 1.231, z], [0.207, 0.202, 0.212]);
+    p.box(lime, [x, 1.893, z - dir * 0.118], [0.156, 0.17, 0.385], 0, [dir * 0.695, 0, 0]);
+  }
+  p.box(lime, [x, 1.994, -0.133], [0.156, 0.171, 1.602], 0.042);
+  p.box(INK, [x, 1.994, -0.133], [0.188, 0.201, 0.596], 0.026);
+  for (const dir of [-1, 1]) p.disc(lime, [x, 2.108, -0.133 + dir * 0.164], 0.068, 0.066, 'y', 10);
+  // Outboard jump jets leave the factory pipes and the upgrade ports open.
+  const nozzle = s * 1.265;
+  p.box(INK, [s * 0.979, 1.146, 1.564], [0.288, 0.233, 0.329]);
+  p.disc(violet, [nozzle, 1.132, 1.704], 0.281, 0.378, 'z');
+  p.disc(lime, [nozzle, 1.132, 1.853], 0.306, 0.129, 'z');
+  p.disc(INK, [nozzle, 1.132, 1.928], 0.241, 0.053, 'z');
+  p.disc(0xe055ff, [nozzle, 1.132, 1.957], 0.168, 0.044, 'z');
+  p.disc(IVORY, [nozzle, 1.132, 1.986], 0.087, 0.035, 'z');
+}
+
+const chassisKits = [speedKit, treasureKit, stuntKit];
+
 export class RallyCar {
   readonly root = new THREE.Group();
   private readonly plastic = new THREE.MeshPhongMaterial({
@@ -383,6 +455,9 @@ export class RallyCar {
   private custom = new THREE.Mesh(new THREE.BufferGeometry(), this.plastic);
   private badge?: THREE.Mesh;
   private badgeLevel = 0;
+  private chassis = 0;
+  private kit?: THREE.Mesh;
+  private readonly kits = new Map<number, THREE.Mesh>();
   private design = STOCK;
   private wheelCount = 4;
   private snapTime = 1;
@@ -401,6 +476,24 @@ export class RallyCar {
     this.badge?.geometry.dispose();
     this.badge = next ? new THREE.Mesh(awardKit(next), this.plastic) : undefined;
     if (this.badge) this.shell.add(this.badge);
+  }
+
+  private setChassis(id: number) {
+    if (this.chassis === id) return;
+    this.chassis = id;
+    this.kit?.removeFromParent();
+    this.kit = undefined;
+    const build = chassisKits[id - 1];
+    if (!build) return;
+    this.kit = this.kits.get(id);
+    if (!this.kit) {
+      const left = new Pieces(), right = new Pieces();
+      build(left, -1);
+      build(right, 1);
+      this.kit = new THREE.Mesh(left.bake(right), this.plastic);
+      this.kits.set(id, this.kit);
+    }
+    this.shell.add(this.kit);
   }
 
   private panels(wheels: number) {
@@ -422,7 +515,7 @@ export class RallyCar {
     if (!run.crashed) return;
     const modules = [
       this.suspension, this.springs, this.wing, this.floats,
-      this.turbo, this.magnet, this.custom, this.badge,
+      this.turbo, this.magnet, this.custom, this.badge, this.kit,
     ];
     for (const part of modules) {
       if (!part?.visible) continue;
@@ -443,6 +536,7 @@ export class RallyCar {
     this.design = value;
   }
   sync(run: RallyRun, lobby: boolean) {
+    this.setChassis(run.build ? run.chassis : 0);
     const modern = !!run.build && !lobby;
     const route = modern ? run.route : '';
     if (route !== this.route) {
@@ -570,6 +664,9 @@ export class RallyCar {
   }
 
   dispose(): void {
+    this.setChassis(0);
+    for (const kit of this.kits.values()) kit.geometry.dispose();
+    this.kits.clear();
     this.setBadge(0);
     this.root.removeFromParent();
     this.root.clear();

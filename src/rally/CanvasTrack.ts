@@ -1,7 +1,128 @@
 import { paints, moduleAt } from './Workshop';
 import { CASTLE, BRIDGE, GATES, LENGTH, Part, RallyRun, sideOfSpring } from './RallyRun';
 import { roadX } from './Road';
+import { cssHex, worlds } from './TourWorlds';
 import type { GhostFrame } from './TimeTrial';
+
+const palettes = worlds.map((w) => ({
+  sky: w.sky.map(cssHex), sea: w.sea.map(cssHex), road: w.road.map(cssHex),
+  rail: cssHex(w.rail), mark: cssHex(w.mark), castle: w.castle.map(cssHex), color: w.color, ink: w.ink,
+}));
+const strikeLanes = new WeakMap<RallyRun, number>();
+
+type Rect = (color: string, x: number, y: number, width: number, height: number) => void;
+
+function island(rect: Rect, world: number, index: number, x: number, y: number, unit: number) {
+  const { ink, color, rail } = palettes[world];
+  const tile: Rect = (color, u, v, w, h) => rect(color, x + u * unit, y - v * unit, w * unit, h * unit);
+  const large = index % 3 === 0;
+  if (world === 7) {
+    for (let i = -2; i <= 2; i++)
+      tile(i % 2 ? '#ffbe71' : '#f97791', 0, 4 + i * 1.06, 5.24 - i * i * 0.66, 1.08);
+    for (let i = -6; i <= 6; i++) tile('#96faff', i * 0.6, 4 + i * 0.21, 0.62, 0.52);
+    return;
+  }
+  tile(ink, 0, 0.22, 7.1, 1.42);
+  tile(color, 0, 0.86, 7.47, 0.66);
+  if (world === 1 || world === 5) {
+    if (world === 5) {
+      for (let j = -1; j <= 1; j++) {
+        const h = 4.84 + Math.sin(index + j) * 2;
+        tile(j ? '#477de3' : '#277ccc', j * 1.7, 1 + h / 2, 1.62, h);
+        tile(color, j * 1.7, h + 1, 1.62, 0.38);
+      }
+    } else {
+      for (const side of [-1, 1]) {
+        tile(ink, side * 1.66, 1.85, 0.54, 1.47);
+        for (let j = 0; j < 4; j++) {
+          const v = 2.36 + j + side * 0.38;
+          tile('#167477', side * 1.66, v, 3.72 - j * 0.82, 0.86);
+          tile('#f0ffff', side * 1.66, v + 0.51, 3.45 - j * 0.82, 0.46);
+        }
+      }
+    }
+  } else if (world === 2) {
+    if (large) {
+      for (let j = 0; j < 7; j++)
+        tile(j % 2 ? '#d67932' : '#ffc156', 0, j * 0.79 + 1.52, 7.49 - j * 1.03, 0.83);
+      tile(ink, 0, 2, 1.42, 1.98);
+    } else {
+      tile('#158253', 0, 3.63, 1.08, 5.18);
+      for (const side of [-1, 1]) {
+        tile('#259d56', side, 3 + side * 0.5, 1.81, 0.8);
+        tile('#46b353', side * 1.8, 3.78 + side * 0.5, 0.93, 2.3);
+      }
+      tile('#ff536a', 0, 6.33, 0.7, 0.49);
+    }
+  } else if (world === 3) {
+    for (let j = 0; j < 5; j++) {
+      tile(j % 2 ? '#75384d' : '#582447', 0, 1.62 + j * 0.96, 7.74 - j * 1.06, 1);
+      tile('#ff571a', j * 0.29, 1.62 + j * 0.96, 0.77, 1);
+    }
+    tile('#ffdf50', 0, 5.91, 3.47, 0.45);
+    for (const j of [-1, 0, 1]) tile(color, j, 7 - j * j * 0.29, 0.42, 0.83);
+  } else if (large && world === 4) {
+    for (const side of [-1, 1]) {
+      tile('#e93f2d', side * 1.89, 3.44, 0.68, 4.92);
+      tile('#ffd566', side * 2.7, 4.09, 0.58, 0.89);
+    }
+    tile('#e93f2d', 0, 4.73, 6.38, 0.51);
+    tile('#e93f2d', 0, 5.85, 6.78, 0.6);
+    tile(ink, 0, 6.37, 7.69, 0.49);
+  } else if (large) {
+    tile('#18845f', 0, 3.58, 5.44, 5.14);
+    tile(color, 0, 6.19, 6.08, 0.7);
+    for (const j of [-1, 1]) tile('#ffe362', j * 1.24, 4.55, 1.15, 0.56);
+    tile(ink, 0, 2.24, 2.79, 1.93);
+    tile('#69fffa', 0, 1.02, 1.51, 2.96);
+  } else {
+    tile('#673746', 0, 2.67, 0.86, 3.32);
+    tile(rail, 0, 4.51, 6.44, 1.89);
+    tile(color, 0, 5.98, 4.1, 1.28);
+    for (const j of [-1, 1]) tile(color, j, 6.77, 0.62, 0.34);
+  }
+}
+
+// Both the atlas and the procedural car can draw this in local car units.
+// Keep the centre open for the player's roof, badge and rear power-ups.
+export function drawChassis(c: CanvasRenderingContext2D, chassis: number) {
+  if (!chassis) return;
+  const block: Rect = (color, x, y, w, h) => {
+    c.fillStyle = color;
+    c.fillRect(x - w / 2, y - h / 2, w, h);
+  };
+  const ink = '#111a32';
+  for (const side of [-1, 1]) {
+    if (chassis === 1) {
+      block(ink, side * 1.24, -0.01, 0.52, 0.5);
+      block('#00ebff', side * 1.24, -0.06, 0.55, 0.45);
+      for (const j of [-1, 0, 1]) block(ink, side * 1.23, j * 0.128 - 0.06, 0.31, 0.061);
+      block('#006adf', side * 1.26, 0.94, 0.87, 0.27);
+      block('#00ebff', side * 1.26, 0.86, 0.87, 0.23);
+      block('#fff', side * 1.41, 0.86, 0.1, 0.23);
+      block('#00ebff', side * 1.68, 0.86, 0.13, 0.43);
+      block('#00ebff', side * 1.03, -1.29, 0.47, 0.12);
+    } else if (chassis === 2) {
+      const x = side * 1.218;
+      block(ink, x, -0.9, 0.816, 0.721);
+      block('#bd5b0c', x, -0.793, 0.739, 0.391);
+      block('#ffb310', x, -1.084, 0.829, 0.258);
+      for (const k of [-1, 1]) block('#ffe51a', x + k * 0.267, -0.93, 0.083, 0.643);
+      block(ink, x, -0.911, 0.296, 0.281);
+      block('#00f599', x, -0.911, 0.171, 0.173);
+    } else if (chassis === 3) {
+      const x = side * 1.213;
+      block(ink, side * 0.952, -0.271, 0.176, 1.733);
+      block('#adff19', side * 0.952, -0.271, 0.117, 1.52);
+      block(ink, side * 0.952, -0.25, 0.17, 0.43);
+      block('#7427cd', x, 0.66, 0.524, 0.651);
+      block('#adff19', x, 0.831, 0.554, 0.49);
+      block(ink, x, 0.831, 0.407, 0.358);
+      block('#e055ff', x, 0.831, 0.246, 0.233);
+      block('#fff', x, 0.831, 0.115, 0.11);
+    }
+  }
+}
 
 // Called at the car's screen-space pivot, for both procedural and atlas cars.
 // The ground shadow and the player's actual lane never turn with the trick.
@@ -54,6 +175,8 @@ export function drawTrack(
           : null
       : run.part;
   const biome = run.build?.course ?? 0;
+  const world = run.stage?.world;
+  const palette = world === undefined ? undefined : palettes[world];
   const horizon = h * 0.18;
   const center = lobby && w > h ? w * 0.68 : w / 2;
   const base = Math.min(w / 16, h / 10);
@@ -65,15 +188,34 @@ export function drawTrack(
     c.fillStyle = color;
     c.fillRect(x - width / 2, y - height / 2, width, height);
   };
-  rect(['#80dcff', '#96bdff', '#ff995e'][biome], w / 2, h / 2, w, h);
-  rect(['#16bccb', '#70d6fd', '#fa540d'][biome], w / 2, (h + horizon) / 2, w, h - horizon);
+  const sky = palette && c.createLinearGradient?.(0, 0, 0, horizon);
+  if (palette && sky) {
+    sky.addColorStop(0, palette.sky[1]);
+    sky.addColorStop(1, palette.sky[0]);
+    c.fillStyle = sky;
+    c.fillRect(0, 0, w, horizon + 1);
+  } else rect(palette?.sky[1] ?? ['#80dcff', '#96bdff', '#ff995e'][biome], w / 2, h / 2, w, h);
+  rect(palette?.sea[0] ?? ['#16bccb', '#70d6fd', '#fa540d'][biome], w / 2, (h + horizon) / 2, w, h - horizon);
+  const night = world === 5 || world === 7;
+  if (night) {
+    for (let i = 0; i < 51; i++)
+      rect('#d5faff', ((i * 0.618) % 1) * w, ((i * 0.277) % 1) * horizon, 1 + i % 2, 1 + i % 2);
+  }
   for (let i = 0; i < 52; i++) {
     const t = ((i * 17 + run.d * 2 + clock * 0.96) % 52) / 52;
-    rect(biome === 2 ? '#ffc126' : '#83e7e4', (i * 103) % w, horizon + t * h, 4 + t * 23, 1 + t);
+    rect(palette?.color ?? (biome === 2 ? '#ffc126' : '#83e7e4'), (i * 103) % w, horizon + t * h, 4 + t * 23, 1 + t);
   }
   for (let i = 0; i < 5; i++) {
     const x = (w * (i + 0.4)) / 5;
     const peak = 0.048 + (i % 3) * 0.019;
+    if (palette && world !== 0) {
+      if (world === 7) continue;
+      rect(palette.sea[1], x, horizon - h * 0.022, w * 0.17, h * 0.062);
+      rect(palette.castle[0], x + 8, horizon - h * 0.043, w * 0.105, h * peak);
+      rect(palette.color, x + 8, horizon - h * (0.043 + peak / 2), w * 0.105, h * 0.017);
+      if (!night) rect('#fff', x + 30, h * 0.065, w * 0.1, h * 0.022);
+      continue;
+    }
     rect('#3185ae', x, horizon - h * 0.022, w * 0.17, h * 0.062);
     rect('#48a7c1', x + 8, horizon - h * 0.043, w * 0.105, h * peak);
     rect('#59b554', x + 8, horizon - h * (0.043 + peak / 2), w * 0.105, h * 0.02);
@@ -89,6 +231,10 @@ export function drawTrack(
       side = i % 2 ? 1 : -1;
     const x = axis(z) + side * 12 * s,
       y = screenY(z);
+    if (world !== undefined && world > 0) {
+      island(rect, world, i, x, y, s);
+      continue;
+    }
     rect('#aaf5eb', x, y, 8 * s, 1.25 * s);
     rect('#ea9c34', x, y - 0.42 * s, 7.1 * s, 1.4 * s);
     rect('#ffdb82', x, y - 0.92 * s, 7.1 * s, 0.7 * s);
@@ -143,9 +289,9 @@ export function drawTrack(
               : d % 2
                 ? '#ede5d1'
                 : '#f6efdf';
-      rect(color, x, y, unit * 7 + 1, y0 - y1 + 1);
-      rect(d % 2 ? '#ec3743' : '#fff', center + side * 6.8 * unit, y, unit * 0.56, y0 - y1 + 1);
-      rect(d % 2 ? '#ff848a' : '#e2e8ef', center + side * 6.8 * unit, y, unit * 0.26, (y0 - y1) * 0.48);
+      rect(!sand && palette ? palette.road[d & 1] : color, x, y, unit * 7 + 1, y0 - y1 + 1);
+      rect(d % 2 ? palette?.rail ?? '#ec3743' : '#fff', center + side * 6.8 * unit, y, unit * 0.56, y0 - y1 + 1);
+      rect(d % 2 ? palette?.color ?? '#ff848a' : '#e2e8ef', center + side * 6.8 * unit, y, unit * 0.26, (y0 - y1) * 0.48);
       if (gate >= 0)
         rect(
           side === spring ? '#ffd223' : '#1485ff',
@@ -154,23 +300,41 @@ export function drawTrack(
           unit * 0.34,
           y0 - y1 + 1,
         );
-      else if (d % 3) rect('#fff', center + side * 1.9 * unit, y, 0.12 * unit, y0 - y1);
+      else if (d % 3) rect(palette?.mark ?? '#fff', center + side * 1.9 * unit, y, 0.12 * unit, y0 - y1);
       if (d === LENGTH || d === LENGTH + 1)
         for (let k = 0; k < 7; k++)
           rect((k + d) % 2 ? '#102647' : '#fff', center + side * (k + 0.5) * unit, y, unit, y0 - y1 + 1);
     }
   }
   if (run.build && !lobby && run.d > CASTLE - 54 && run.smashAge < 1.5) {
-    const t = run.smashAge,
-      s = scale(CASTLE - run.d);
-    for (let i = -6; i <= 6; i++)
-      for (let j = 0; j < (Math.abs(i) > 3 ? 7 : 4); j++) {
+    const age = run.smashAge;
+    if (run.smashed && !strikeLanes.has(run)) strikeLanes.set(run, run.x);
+    const strike = strikeLanes.get(run) ?? run.x;
+    const force = (run.smashed + 2) * 1.78 - run.hits * 0.44;
+    const fade = reducedMotion ? Math.max(0, 1 - age / 0.23) : Math.min(1, (1.5 - age) * 3);
+    const blocks = palette?.castle ?? ['#0566de', '#149bff'];
+    for (let i = -6; i <= 6 && fade > 0; i++) {
+      const rows = Math.abs(i) > 3 ? 8 : 5;
+      for (let j = 0; j < rows; j++) {
+        if (j === rows - 1 && i % 2) continue;
         const id = (i + 7) * 31 + 7 * j;
-        const x = axis(CASTLE - run.d) + s * (i + Math.sin(id) * t * 6);
-        const y = screenY(CASTLE - run.d) - s * (j * 0.75 + (6 + 3 * Math.cos(id)) * t - 9.8 * t * t);
-        rect(j === 3 || j === 0 ? '#ffcb12' : (i + j) % 2 ? '#0566de' : '#149bff', x, y, s * 0.98, s * 0.74);
-        rect('#fff9', x, y - s * 0.29, s * 0.82, s * 0.09);
+        const radius = Math.hypot(i - strike, j * 0.76);
+        const t = reducedMotion ? 0 : Math.max(0, age - radius * 0.017);
+        const z = CASTLE - run.d + (0.44 + Math.sin(id * 7) * 0.58 + 1.2 / (1 + radius)) * force * t;
+        if (z < -4.5) continue;
+        const s = scale(z);
+        const x = axis(z) + s * (i + ((i > strike ? 1 : -1) * 0.88 + Math.sin(id * 4.72) * 0.4) * force * t);
+        const v = 2.6 + force * (0.59 + 0.42 * Math.cos(id));
+        const y = screenY(z) - s * (j * 0.75 + (v - 9.8 * t) * t);
+        const tint = j % 3 === 0 ? '#ffcb12' : blocks[(i + j) & 1];
+        c.save();
+        c.translate(x, y);
+        if (t) c.rotate(Math.sin(id) * t * force);
+        rect(tint, 0, 0, s * 0.98 * fade, s * 0.74 * fade);
+        rect('#fff9', 0, -s * 0.29 * fade, s * 0.82 * fade, s * 0.09 * fade);
+        c.restore();
       }
+    }
   }
   for (let i = run.items.length - 1; i >= 0; i--) {
     const item = run.items[i],
@@ -253,8 +417,8 @@ export function drawTrack(
     y = (lobby ? (studio && w <= h ? 0.26 : 0.51) : 0.71) * h;
   if (lobby) {
     rect('#172743', x, y + size * 1.14, size * 3.9, size * 0.45);
-    rect('#f09109', x, y + size * 0.94, size * 4.24, size * 0.4);
-    rect('#ffde37', x, y + size * 0.74, size * 4.24, size * 0.35);
+    rect(palette?.rail ?? '#f09109', x, y + size * 0.94, size * 4.24, size * 0.4);
+    rect(palette?.color ?? '#ffde37', x, y + size * 0.74, size * 4.24, size * 0.35);
     for (let j = -6; j <= 6; j++)
       rect(j % 2 ? '#fff' : '#18345a', x + size * j * 0.29, y + size * 0.89, size * 0.29, size * 0.12);
   }
@@ -308,6 +472,7 @@ export function drawTrack(
     rect('#fff5bf', s * 0.73, 0.75, 0.46, 0.24);
   }
   if (run.build) {
+    drawChassis(c, run.chassis);
     for (let i = 0; i < 15; i++) {
       const x = ((i % 5) - 2) * 0.32,
         y = Math.floor(i / 5) * 0.27 - 0.82;

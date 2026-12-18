@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { roadX, SCENERY_SPAN as SECTION, VENTS } from './Road';
+import { tourWorld } from './TourWorlds';
 
 const SEA = -3;
 const SHORE = -1.28;
@@ -16,7 +17,10 @@ function makeSea(length: number) {
     fog: true,
     uniforms: THREE.UniformsUtils.merge([
       THREE.UniformsLib.fog,
-      { clock: { value: 0 }, biome: { value: 0 } },
+      {
+        clock: { value: 0 }, biome: { value: 0 }, world: { value: -1 },
+        shallow: { value: new THREE.Color() }, deep: { value: new THREE.Color() },
+      },
     ]),
     vertexShader: `
       varying vec2 ocean;
@@ -32,6 +36,8 @@ function makeSea(length: number) {
       varying vec2 ocean;
       uniform float clock;
       uniform float biome;
+      uniform float world;
+      uniform vec3 shallow, deep;
       #include <fog_pars_fragment>
       void main() {
         vec2 p = ocean;
@@ -49,7 +55,17 @@ function makeSea(length: number) {
         vec2 edge = abs(fract(tile) - vec2(.5, .2 + seed * .6));
         float spark = 1. - smoothstep(.11, .17, edge.x + edge.y * 4.1);
         color = mix(color, vec3(.87,1.,1.), spark * (.14 + .82 * pulse));
-        if (biome > 1.5) {
+        if (world == 2.) {
+          float dune = sin(.34 * p.y + sin(.31 * p.x)) * .28 + .43 + depth * .22;
+          color = mix(shallow, deep, dune);
+          color += vec3(.12,.06,.015) * smoothstep(.55, .57, bands);
+        } else if (world == 7.) {
+          color = mix(shallow, deep, .4 + .37 * bands + depth * .22);
+          color += vec3(.32,.22,.51) * spark * (.42 + pulse);
+        } else if (world >= 0. && world != 3.) {
+          color = mix(shallow, deep, .15 + .65 * depth + .12 * bands);
+          color = mix(color, vec3(.87,1.,1.), spark * (.18 + .76 * pulse));
+        } else if (biome > 1.5) {
           float cracks = abs(sin(.56 * p.x + drift + .65 * bands) + .85 * cos(p.y * .68 - drift));
           color = mix(vec3(.79,.052,.014),vec3(1.,.35,.014),.46+.34*bands+.2*drift);
           color = mix(color,vec3(1.,.79,.19),1.-smoothstep(.04,.19,cracks));
@@ -541,13 +557,152 @@ class Scenery {
     }
   }
 
-  ridge(x: number, z: number, height: number, ice: boolean) {
+  // The front of each model points inwards. The garage shows the opposite
+  // bank, looking back along +Z, so even the faces of the idols are visible.
+  private landmark(world: number, side: number, z: number, offset: number, scale: number, large: boolean) {
+    const x = roadX(-z, this.course) + offset * side;
+    const put = this.model(x, z, scale, -side * (z > 0 ? 2.32 : 0.58));
+    if (world === 7) {
+      if (large) {
+        // A striped gas giant built in slices, encircled by a tilted studded belt.
+        for (let i = -3; i <= 3; i++) {
+          const size = 2 * Math.sqrt(12.5 - i * i);
+          put('round', [0xfe7e95, 0xffb468, 0xffda93, 0xf06687][(i + 3) % 4], 0, 6.5 + i, 0, size, 1, size);
+        }
+        for (let i = 0; i < 30; i++) {
+          const a = i * TAU / 30;
+          const dx = Math.sin(a), dz = Math.cos(a);
+          put('lit', i % 3 ? 0xb3fcff : 0x70afff, 5.2 * dx, 6.5 + 1.7 * dx, 5.2 * dz,
+            1.15, 0.29, 1.34, a, -0.31 * dx, 0.31 * dz);
+        }
+      } else {
+        put('round', 0xf4eaff, 0, 5, 0, 2.14, 4.12, 2.14);
+        put('round', RED, 0, 7.21, 0, 2.16, 0.5, 2.16);
+        put('slope', RED, 0, 7.9, 0, 1.48, 0.91, 1.48);
+        put('round', WHITE, 0, 8.49, 0, 0.58, 0.32, 0.58);
+        put('round', INK, 0, 5.83, 0.99, 1.34, 0.27, 1.34, 0, Math.PI / 2);
+        put('lit', 0x66edff, 0, 5.83, 1.14, 0.71, 0.71, 0.09);
+        for (const s of [-1, 1]) put('block', RED, 1.12 * s, 3.58, 0, 0.81, 2.34, 1, 0, 0, 0.4 * s);
+        put('round', INK, 0, 2.89, 0, 1.66, 0.74, 1.66);
+        put('lit', 0x25eaff, 0, 1.84, 0, 1.11, 1.51, 1.11);
+        put('lit', 0xaffcff, 0, 0.78, 0, 0.61, 0.83, 0.61);
+      }
+      return;
+    }
+    if (world === 5) {
+      if (!large) {
+        this.crystals(side * offset, z, 8.3 * scale);
+        return;
+      }
+      this.floe(x, z, 8.65 * scale);
+      // Polar station with an upward-facing radio dish and mast.
+      put('round', INK, 0, 0.24, 0, 4.4, 0.49, 4.4);
+      put('round', 0x8bacff, 0, 1.6, 0, 3.53, 2.24, 3.53);
+      put('round', 0x254b9f, 0, 2.63, 0, 3.67, 0.8, 3.67);
+      put('round', WHITE, 0, 3.18, 0, 4, 0.33, 4);
+      for (let i = -2; i <= 2; i++) {
+        const a = i * 0.63;
+        put('lit', 0x9fffff, Math.sin(a) * 1.81, 2.63, Math.cos(a) * 1.81, 0.79, 0.45, 0.1, a);
+      }
+      put('round', INK, 0, 4, 0, 0.69, 1.5, 0.69);
+      put('round', 0x66cfff, 0, 4.7, 0, 4.2, 0.61, 4.2, 0, 0.65, 0.41);
+      put('round', WHITE, -0.14, 4.94, 0.19, 5.11, 0.35, 5.11, 0, 0.65, 0.41);
+      put('round', INK, -0.59, 5.75, 0.79, 0.19, 2.29, 0.19, 0, 0.65, 0.41);
+      put('lit', 0xff5386, -1, 6.51, 1.41, 0.48, 0.48, 0.48);
+      return;
+    }
+    if (world === 2) {
+      put('round', 0xe89142, 0, -1, 0, 10, 2.1, 10);
+      if (large) {
+        for (let i = 0; i < 8; i++) {
+          const w = 9.68 - i * 1.19;
+          put('block', i === 7 ? YELLOW : i % 2 ? 0xe38d44 : 0xffb755, 0, i + 0.5, 0, w, 1, w);
+          if (i < 3) put('block', 0x713741, 0, i + 0.5, w / 2, 1.42, 1, 0.1);
+        }
+        put('round', YELLOW, 0, 8.13, 0, 0.7, 0.3, 0.7);
+      } else {
+        put('round', SAND, 0, 0.16, 0, 8, 0.36, 8);
+        put('block', 0x239553, 0, 3.34, 0, 1.18, 6.2, 1.15);
+        for (const s of [-1, 1]) {
+          const y = 3 + s * 0.71;
+          put('block', 0x1a804e, 1.21 * s, y, 0, 1.41, 0.9, 0.92);
+          put('block', 0x3fbc62, 1.94 * s, y + 0.67, 0, 0.91, 2.25, 0.93);
+          put('round', 0x66d747, 1.94 * s, y + 1.93, 0, 0.61, 0.32, 0.61);
+        }
+        put('round', RED, 0, 6.63, 0, 0.85, 0.45, 0.85);
+      }
+      return;
+    }
+    const sakura = world === 4;
+    put('round', sakura ? 0x83618a : 0x175b53, 0, -1.17, 0, 8.08, 1.99, 7.4);
+    put('round', sakura ? 0xffb5c5 : 0x6ac84d, 0, -0.23, 0, 8.42, 0.48, 7.82);
+    if (!large) {
+      put('round', 0x7e4341, 0, 1.91, 0, 0.91, 3.94, 0.91);
+      for (const s of [-1, 1]) put('block', 0x74393d, s, 3.26, 0, 0.54, 2.46, 0.53, 0, 0, -s * 0.85);
+      for (let j = 0; j < 6; j++) {
+        const a = j * TAU / 5;
+        const dx = j === 5 ? 0 : 2.2 * Math.cos(a), dz = j === 5 ? 0 : 1.95 * Math.sin(a);
+        const y = j === 5 ? 6.03 : 4.48 + 0.6 * Math.sin(a * 2);
+        const hue = (sakura ? [0xf774ad, 0xff9cca, 0xffc7d9] : [0x117f48, 0x29b65f, 0x87e538])[j % 3];
+        put('block', hue, dx, y, dz, 3.52, 1.77, 3.18, a);
+        for (const s of [-1, 1]) {
+          put('round', hue, dx + s * 0.78, y + 0.99, dz, 0.68, 0.29, 0.68);
+          if (!sakura && j < 5) put('round', 0x399d48, dx + s * 0.78, y - 1.92, dz, 0.17, 2.21, 0.17);
+        }
+      }
+    } else if (sakura) {
+      for (const s of [-1, 1]) {
+        put('round', RED, s * 2.18, 3.17, 0, 0.77, 6.36, 0.77);
+        put('round', INK, s * 2.18, 0.5, 0, 0.92, 1, 0.92);
+        put('block', INK, s * 3.8, 6.85, 0, 1.52, 0.49, 1.43, 0, 0, s * 0.22);
+        put('round', YELLOW, s * 3.03, 4.42, 0, 0.73, 0.94, 0.73);
+      }
+      put('block', RED, 0, 5.09, 0, 7.31, 0.46, 0.59);
+      put('block', RED, 0, 6.2, 0, 7.42, 0.58, 1.08);
+      put('block', INK, 0, 6.68, 0, 6.38, 0.47, 1.45);
+      put('block', 0xffbf40, 0, 5.65, 0.36, 0.92, 1.11, 0.21);
+    } else {
+      put('block', 0x237664, 0, 3.09, 0, 5.25, 6.21, 4.71);
+      put('block', 0x65b743, 0, 6.3, 0, 6.26, 0.68, 5.9);
+      put('block', 0x73d957, 0, 6.93, 0, 4.63, 0.68, 4.5);
+      put('block', 0x113e46, 0, 1.7, 2.37, 3.11, 2.49, 0.25);
+      put('block', 0xaabd59, 0, 3.49, 2.53, 0.78, 1.45, 0.83);
+      for (const s of [-1, 1]) {
+        put('round', 0x54ba37, s, 7.4, 0, 1.01, 0.34, 1.01);
+        put('block', 0x113e46, s * 1.28, 4.45, 2.4, 1.64, 1.29, 0.35);
+        put('lit', 0xffdb45, s * 1.28, 4.41, 2.61, 0.83, 0.53, 0.12);
+        put('block', 0xaecc53, s * 1.33, 5.36, 2.46, 2.49, 0.58, 0.84, 0, 0, s * 0.22);
+        put('block', 0x39d9dc, s * 0.54, 1.22, 3.18, 1.08, 0.33, 1.55);
+        put('block', 0x27bace, s * 0.54, -0.53, 3.91, 1.08, 3.8, 0.52);
+        put('block', 0xafffff, s * 0.55, -0.53, 4.18, 0.17, 3.76, 0.12);
+      }
+    }
+  }
+
+  tour(world: number, start: number, side: number) {
+    if (start < 0) {
+      this.landmark(world, 1, 11.5, 18, 0.77, true);
+      this.landmark(world, 1, 26.4, 12.8, 0.91, false);
+      this.landmark(world, 1, 36, 32, 1.1, false);
+    } else {
+      for (let i = 0; i < 6; i++) {
+        const large = i === 1 || i === 4;
+        const scale = 0.8 + (i % 3) * 0.14;
+        this.landmark(world, i % 2 ? side : -side, -start - 9 - i * 13,
+          large ? 16.8 : 13.6, scale, large);
+      }
+    }
+  }
+
+  ridge(x: number, z: number, height: number, ice: boolean, world?: number) {
     let w = 16;
     const dy = height / 3;
+    const rock = world === 2 ? 0xc5673d : world === 4 ? 0x966097 : ice ? 0x498cca : 0x7d344d;
+    const top = world === 2 ? 0xffbc5a : world === 4 ? 0xffb1c2 : ice ? 0xcfedff : 0xc65345;
     for (let i = 0; i < 3; i++) {
       const cx = x + i;
-      this.put('block', ice ? 0x498cca : 0x7d344d, cx, SEA + (i + 0.5) * dy, z, w, dy + 0.05, w, 0.63);
-      this.put('block', ice ? 0xcfedff : 0xc65345, cx, SEA + (i + 1) * dy, z, w + 0.4, 0.87, w + 0.4, 0.63);
+      this.put('block', rock, cx, SEA + (i + 0.5) * dy, z, w, dy + 0.05, w, 0.63);
+      this.put('block', top, cx, SEA + (i + 1) * dy, z, w + 0.4, 0.87, w + 0.4, 0.63);
       w *= 0.72;
     }
   }
@@ -603,7 +758,7 @@ class Scenery {
   }
 }
 
-/** One active course at a time. All three reuse the same moulds, lights and sea. */
+/** One active course at a time. All worlds reuse the same moulds, lights and sea. */
 export class Islands {
   readonly root = new THREE.Group();
   private readonly material = new THREE.MeshPhongMaterial({ shininess: 28, specular: 0x263545 });
@@ -612,36 +767,48 @@ export class Islands {
   private readonly sections: THREE.Group[] = [];
   private readonly sea: ReturnType<typeof makeSea>;
   private course: number | undefined = -1;
+  private world?: number;
 
   constructor(private readonly length: number) {
     this.sea = makeSea(length);
     this.root.add(this.sea);
   }
 
-  private assemble(course?: number): void {
+  private assemble(course?: number, world?: number): void {
     this.clearSections();
     this.course = course;
+    this.world = world;
     const biome = course ?? 0;
-    this.sea.material.uniforms.biome.value = biome;
+    const uniforms = this.sea.material.uniforms;
+    uniforms.biome.value = biome;
+    uniforms.world.value = world ?? -1;
+    const theme = tourWorld(world);
+    if (theme) {
+      uniforms.shallow.value.setHex(theme.sea[0]);
+      uniforms.deep.value.setHex(theme.sea[1]);
+    }
     for (let start = -SECTION; start < this.length + SECTION; start += SECTION) {
       const scenery = new Scenery(course);
       const side = start % (SECTION * 2) === 0 ? 1 : -1;
-      if (biome === 1) scenery.glacier(start, side);
+      if (world !== undefined && world !== 0 && world !== 1 && world !== 3) scenery.tour(world, start, side);
+      else if (biome === 1) scenery.glacier(start, side);
       else if (biome === 2) scenery.canyon(start, side);
       else scenery.coast(start, side);
       for (const sign of [-1, 1]) {
+        if (world === 7) break;
         // The reverse showroom angle needs clear sky behind the low foreground toys.
-        if (biome && start >= 0) {
-          scenery.ridge(sign * 30, -start - 11, 9 + 3 * sign * side, biome === 1);
-          scenery.ridge(sign * 41, -start - 33, 17 - 3 * sign * side, biome === 1);
-          scenery.ridge(sign * 29, -start - 57, 11 - 2 * sign * side, biome === 1);
+        if (world === 2 || world === 4 || biome && start >= 0) {
+          scenery.ridge(sign * 30, -start - 11, 9 + 3 * sign * side, biome === 1, world);
+          scenery.ridge(sign * 41, -start - 33, 17 - 3 * sign * side, biome === 1, world);
+          scenery.ridge(sign * 29, -start - 57, 11 - 2 * sign * side, biome === 1, world);
         } else if (!biome) {
           scenery.horizon(sign * 39, -start - 12, 8 + 2 * sign * side);
           scenery.horizon(sign * 50, -start - 33, start < 0 ? 9 : 13 - 3 * sign * side);
           scenery.horizon(sign * 36, -start - 59, start < 0 ? 6 : 8 - sign * side);
         }
-        scenery.cloud(sign * 16, 13 + sign, -start - 24, biome === 2);
-        scenery.cloud(sign * 31, 15 - 2 * sign, -start - 68, biome === 2);
+        if (world === 5) continue;
+        scenery.cloud(sign * 16, 13 + sign, -start - 24, biome === 2 || world === 2);
+        scenery.cloud(sign * 31, 15 - 2 * sign, -start - 68, biome === 2 || world === 2);
       }
       const section = scenery.build(this.shapes, this.material, this.lit);
       this.root.add(section);
@@ -649,8 +816,8 @@ export class Islands {
     }
   }
 
-  update(distance: number, time: number, course?: number): void {
-    if (this.course !== course) this.assemble(course);
+  update(distance: number, time: number, course?: number, world?: number): void {
+    if (this.course !== course || this.world !== world) this.assemble(course, world);
     this.sea.material.uniforms.clock.value = time;
     for (let i = 0; i < this.sections.length; i++) {
       const start = (i - 1) * SECTION;
