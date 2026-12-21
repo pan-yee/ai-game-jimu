@@ -41,7 +41,8 @@ interface CrazyGamesSDK {
 class PlatformBridge {
   private _rewardedAd: MiniGameRewardedAd | null = null;
   private _cgReady = false;
-  public readonly platformName: 'wechat' | 'douyin' | 'xiaohongshu' | 'crazygames' | 'web';
+  private _crossPromoShown = false;
+  public readonly platformName: 'wechat' | 'douyin' | 'xiaohongshu' | 'taptap' | 'crazygames' | 'web';
 
   constructor() {
     const g = (typeof globalThis !== 'undefined' ? globalThis : {}) as Record<string, Record<string, unknown> | undefined>;
@@ -67,12 +68,70 @@ class PlatformBridge {
       this._rewardedAd = (g.wx.createRewardedVideoAd as (opt: { adUnitId: string }) => MiniGameRewardedAd)({
         adUnitId: 'adunit-block-squad-rewarded',
       });
+    } else if (g.tap && typeof g.tap.createRewardedVideoAd === 'function') {
+      this.platformName = 'taptap';
+      try {
+        // TapTap H5 MUST NOT pass adUnitId (causes errCode 1001); pass orientation only.
+        this._rewardedAd = (g.tap.createRewardedVideoAd as (opt: { orientation?: 'landscape' | 'portrait' }) => MiniGameRewardedAd)({
+          orientation: 'landscape',
+        });
+      } catch {
+        this._rewardedAd = null;
+      }
+      this._mountTapTapCrossPromo();
     } else if (g.CrazyGames && (g.CrazyGames as { SDK?: CrazyGamesSDK }).SDK) {
       this.platformName = 'crazygames';
       this._initCrazyGames();
     } else {
       this.platformName = 'web';
     }
+  }
+
+  public showCrossPromo(): Promise<boolean> {
+    const g = (typeof globalThis !== 'undefined' ? globalThis : {}) as unknown as {
+      tap?: { navigateToMiniProgram?: (o: { appIds: string[]; success?: () => void; fail?: (e: unknown) => void }) => void };
+    };
+    if (!g.tap || typeof g.tap.navigateToMiniProgram !== 'function' || this._crossPromoShown) {
+      return Promise.resolve(false);
+    }
+    this._crossPromoShown = true;
+    const appIds = ['tapmce9wjhgoxiqxyn', 'tapmcjnxnhaaiyutkg', 'tapmcc4liznk9wmwhe', 'tapmcuxdhukhavr724'];
+    return new Promise((resolve) => {
+      try {
+        g.tap!.navigateToMiniProgram!({
+          appIds,
+          success: () => resolve(true),
+          fail: (err: unknown) => {
+            const e = err as { errno?: unknown; errMsg?: unknown } | undefined;
+            if (Number(e?.errno) === -4 || String(e?.errMsg || '').includes('navigate times exceeded')) {
+              this._crossPromoShown = true;
+            }
+            resolve(false);
+          },
+        });
+      } catch {
+        resolve(false);
+      }
+    });
+  }
+
+  private _mountTapTapCrossPromo(): void {
+    const g = (typeof globalThis !== 'undefined' ? globalThis : {}) as unknown as {
+      tap?: { navigateToMiniProgram?: unknown };
+    };
+    if (typeof document === 'undefined' || !g.tap || typeof g.tap.navigateToMiniProgram !== 'function') return;
+    const mount = () => {
+      if (document.getElementById('taptap-cross-promo-btn')) return;
+      const btn = document.createElement('button');
+      btn.id = 'taptap-cross-promo-btn';
+      btn.type = 'button';
+      btn.textContent = '更多好游';
+      btn.style.cssText = 'position:fixed;right:12px;bottom:12px;z-index:50;padding:6px 12px;border-radius:999px;border:1px solid rgba(255,214,102,0.8);background:rgba(18,24,38,0.86);color:#ffe8a3;font:700 12px/1.2 sans-serif;cursor:pointer;';
+      btn.onclick = () => { void this.showCrossPromo().then((ok) => { if (ok) btn.style.display = 'none'; }); };
+      document.body?.appendChild(btn);
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount, { once: true });
+    else mount();
   }
 
   private _getCrazySdk(): CrazyGamesSDK | null {
@@ -196,30 +255,38 @@ class PlatformBridge {
       });
     }
 
-    // 2. MiniGame (WeChat / Douyin / Xiaohongshu) Rewarded Video Ad
+    // 2. MiniGame (WeChat / Douyin / Xiaohongshu / TapTap H5) Rewarded Video Ad
     if (!this._rewardedAd) {
-      // Standard Web / GitHub Pages / itch.io / TapTap preview: grant voluntary supporter bonus cleanly
+      if (this.platformName === 'taptap') return Promise.resolve(false);
+      // Standard Web / GitHub Pages / itch.io preview: grant voluntary supporter bonus cleanly
       void placement;
       return Promise.resolve(true);
     }
     const ad = this._rewardedAd;
+    const isTapTap = this.platformName === 'taptap';
     return new Promise((resolve) => {
+      let settled = false;
+      const finish = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        try { ad.offClose(onClose); } catch {}
+        try { ad.offError(onError); } catch {}
+        resolve(ok);
+      };
       const onClose = (res?: { isEnded?: boolean }) => {
-        ad.offClose(onClose);
-        ad.offError(onError);
-        resolve(!res || res.isEnded === true);
+        finish(isTapTap ? Boolean(res && res.isEnded === true) : (!res || res.isEnded === true));
       };
-      const onError = () => {
-        ad.offClose(onClose);
-        ad.offError(onError);
-        resolve(false);
+      const onError = (err?: unknown) => {
+        const e = err as { errCode?: unknown; errno?: unknown } | undefined;
+        void Number(e && (e.errCode !== undefined ? e.errCode : e.errno));
+        finish(false);
       };
-      ad.offClose(onClose);
-      ad.offError(onError);
+      try { ad.offClose(onClose); } catch {}
+      try { ad.offError(onError); } catch {}
       ad.onClose(onClose);
       ad.onError(onError);
-      ad.show().catch(() => {
-        ad.load().then(() => ad.show()).catch(onError);
+      Promise.resolve(ad.show()).catch(() => {
+        Promise.resolve(ad.load()).then(() => ad.show()).catch(onError);
       });
     });
   }
