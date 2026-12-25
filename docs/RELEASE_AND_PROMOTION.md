@@ -1,27 +1,29 @@
-# 《积木小队 Block Squad》全平台发布与商店资料手册 (`v1.0.0`)
+# 《积木小队 · 疯狂造车 | Block Squad》全平台发布与商店资料手册 (`v3.1.0`)
 
-> 参照《喵塔叠叠乐》多平台商业发布体系构建，完整集成 **OhMyGame Studio (`Lyria 3.5`)** 三首原创商业配乐、**Three.js 高光 ABS 凸点积木 3D 渲染**、**5×5 自由拼装车库**、**0.25s 黄金六边盾弹反**、**300 颗粒贝塞尔磁吸龙卷风**、**六大章节 18 关多部位可拆解 Boss**、**双人磁吸合体** 与 **积木工坊 UGC**。
+> **2026-12-25 全端精修版 `v3.1.0`**：完整集成 8 大世界 **64 关世界巡回赛**、四大底盘、练车模式、车库实车试装、赛后六道门逐门反馈、战报海报、周赛幽灵车挑战码、无尽接力、32 种车顶配色与经典战车肉鸽模式；通过 `src/rally/StudioEnv.ts` 程序化 PMREM 光照、ABS PBR 材质与音频/HUD/SVG 全面打磨，`npm test` **140/140 全部通过**，全部包体严守 `≤ 4.00 MB` 预算。
 >
-> - **在线秒玩（五端在线）**：**[itch.io](https://pan-yee.itch.io/block-squad)** · **[Game Jolt](https://gamejolt.com/games/block-squad/1127738)** · **[GitHub Pages](https://pan-yee.github.io/ai-game-jimu/)** · **[Cloudflare Pages](https://ai-game-jimu.pages.dev/)** · **[Netlify](https://jimu-panyee.netlify.app/)**
-> - **源码仓库与全端 Release 包**：**[GitHub Repository](https://github.com/pan-yee/ai-game-jimu)** · **[GitHub Release v1.0.0](https://github.com/pan-yee/ai-game-jimu/releases/tag/v1.0.0)**
-> - **配套宣发文档**：**[海内外一键推广文案包](SOCIAL_PROMO_KIT.md)** · **[版本日志](../CHANGELOG.md)**
+> - **在线秒玩（五端在线）**：**[GitHub Pages](https://pan-yee.github.io/ai-game-jimu/)** · **[Cloudflare Pages](https://ai-game-jimu.pages.dev/)** · **[itch.io](https://pan-yee.itch.io/block-squad)** · **[Game Jolt](https://gamejolt.com/games/block-squad/1127738)** · **[Netlify](https://jimu-panyee.netlify.app/)**（暂留旧版）
+> - **源码仓库与全端 Release 包**：**[GitHub Repository](https://github.com/pan-yee/ai-game-jimu)** · **[GitHub Release v3.1.0](https://github.com/pan-yee/ai-game-jimu/releases/tag/v3.1.0)**
+> - **配套宣发与试玩文档**：**[v3.1 试玩记录](PLAYTEST_3.1.md)** · **[海内外一键推广文案包](SOCIAL_PROMO_KIT.md)** · **[版本日志](../CHANGELOG.md)**
 
 ---
 
-## 1. 全平台发布矩阵（9 端覆盖）
+## 1. 全平台发布矩阵（`v3.1.0` · 2026-12-25 验证）
 
 | 平台 | 产物 / 标识 | 体积 | 当前状态 | 交付/上架方式 |
 | :--- | :--- | :--- | :--- | :--- |
-| **GitHub Pages** | `gh-pages` (`dist/` + `og-cover.jpg`) | 3.77 MB | **已上线（HTTP 200）** | https://pan-yee.github.io/ai-game-jimu/ （OpenGraph / PWA / SEO 就绪） |
-| **Netlify** | `jimu-panyee` | 3.77 MB | **已上线（HTTP 200，账户额度已用尽暂留旧版）** | https://jimu-panyee.netlify.app/ （公开免登录高速访问） |
-| **Cloudflare Pages** | `ai-game-jimu` | 3.80 MB | **已上线最新版（HTTP 200）** | https://ai-game-jimu.pages.dev/ （全球边缘缓存 + 三云容灾） |
-| **微信小游戏** | `minigame/` (`wechat-minigame-1.0.0.zip`) | **3.80 MB / 4.00 MB** | **打包与 4MB 主包预算校验通过** | 微信开发者工具导入 `minigame/`，替换真实 AppID 后执行 `npm run upload:wechat` |
-| **抖音小游戏** | `douyin-minigame/` (`douyin-minigame-1.0.0.zip`) | **3.80 MB / 4.00 MB** | **打包与 4MB 主包预算校验通过** | 字节开发者工具导入 `douyin-minigame/`，已集成 `tt` 激励广告与分享接口 |
-| **小红书小游戏** | `dist-platforms/xiaohongshu/` (`xiaohongshu-minigame-1.0.0.zip`) | **3.80 MB / 4.00 MB** | **打包与 4MB 主包预算校验通过** | 配置 `XHS_APPID` / `XHS_UPLOAD_TOKEN` 后执行 `npm run upload:xiaohongshu` |
-| **TapTap 小游戏** | App ID `1093170` (`V-20261209`) | **3.27 MB** | **智能预审通过 · 已提交审核（`审核中`）** | `block-squad-h5-1.0.0.zip`（横屏 + 90°直角图标 + 合规主标题Banner + 5张截图，过审后立即发布） |
-| **itch.io** | `pan-yee/block-squad` (`block-squad-h5-1.0.0.zip`) | **3.26 MB** | **已公开发布最新版（`PUBLISHED`）** | https://pan-yee.itch.io/block-squad （`1280×720` 横屏直玩 + 1-2人联机元数据 + 5 张实机图） |
-| **Game Jolt** | `block-squad` (`1127738`) | **3.26 MB** | **已公开发布最新版（`PUBLISHED`）** | https://gamejolt.com/games/block-squad/1127738 （HTML5 在线试玩 + 封面与 5 张实机图） |
-| **CrazyGames / Poki** | `release/crazygames-h5/` | **3.26 MB** | **已填完提交前检查清单；需拖拽解压目录** | CrazyGames 不支持直接传 `.zip`，需在提交页直接拖入 `release/crazygames-h5/` 目录与 `release/promo/cg-*.jpg` |
+| **GitHub `main` / Tag** | `f57afa4` / `v3.1.0` | — | **已推送** | https://github.com/pan-yee/ai-game-jimu/releases/tag/v3.1.0 （附 6 个发行 ZIP + 离线 HTML） |
+| **GitHub Pages** | `gh-pages` (`aa2ff02` / `dist/`) | **3.97 MB / 4.00 MB** | **已上线最新版（HTTP 200）** | https://pan-yee.github.io/ai-game-jimu/ （`index-BRBkAKDm.js`） |
+| **Cloudflare Pages** | `ai-game-jimu` (`67a9319d`) | **3.97 MB / 4.00 MB** | **已上线最新版（HTTP 200）** | https://ai-game-jimu.pages.dev/ （`index-BRBkAKDm.js`） |
+| **Netlify** | `jimu-panyee` | — | **HTTP 200（暂留旧版）** | https://jimu-panyee.netlify.app/ （MCP 部署返回 `500`，推广 Chrome 后台 `Error 401` 未登录） |
+| **itch.io** | `pan-yee/block-squad` (edit `5508088`) | **3.24 MB** | **已公开发布最新版（`PUBLISHED`）** | https://pan-yee.itch.io/block-squad （`block-squad-h5-3.1.0.zip` 已设为默认浏览器游玩包） |
+| **Game Jolt** | `block-squad` (`1127738` / Release `3.1.0`) | **3.24 MB** | **已公开发布最新版（`HTML · Active`）** | https://gamejolt.com/games/block-squad/1127738 （`block-squad-h5-3.1.0.zip`，`1280×720`） |
+| **TapTap 小游戏** | App ID `1093170` (`V-20261222` / 包体 `976806`) | **3.24 MB** | **智能预审通过 · `审核中`** | `taptap-h5-3.1.0.zip`（横屏，过审后立即发布；线上当前为旧版 `V-20261221` / `919086`） |
+| **CrazyGames** | `release/crazygames-h5/` (`crazygames-h5-3.1.0.zip`) | **3.24 MB** | **平台假期暂停提交** | 后台提示 **12 月 21 日 – 1 月 10 日** 暂停新游提交，1 月 10 日恢复后提交 |
+| **微信小游戏** | `minigame/` (`wechat-minigame-3.1.0.zip`) | **3.38 MB / 4.00 MB**（ZIP **2.73 MB**） | **已打包待真 AppID** | 当前为占位 `touristappid` 且未配置 `WECHAT_UPLOAD_KEY`，替换后执行 `npm run upload:wechat` |
+| **抖音小游戏** | `douyin-minigame/` (`douyin-minigame-3.1.0.zip`) | **3.38 MB / 4.00 MB**（ZIP **2.73 MB**） | **已打包待真 AppID** | 当前为占位 `tt_placeholder_appid`，导入字节开发者工具替换真实 AppID 上传 |
+| **小红书小游戏** | `dist-platforms/xiaohongshu/` (`xiaohongshu-minigame-3.1.0.zip`) | **3.38 MB / 4.00 MB**（ZIP **2.73 MB**） | **已打包待真 AppID** | 当前为占位 `testXhsAppId` 且未配置 `XHS_APPID`/`XHS_UPLOAD_TOKEN`，配置后执行 `npm run upload:xiaohongshu` |
+| **单文件离线版** | `block-squad-rally-offline-3.1.0.html` | **5.14 MB** | **已随 Release 分发** | 本地路径 `dist-platforms/offline/积木小队-疯狂造车.html` |
 
 ---
 
