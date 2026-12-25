@@ -7,6 +7,7 @@ import {
   disposeObject3D,
   HeroTankRig,
 } from './BrickFactory';
+import { createStudioEnv, type StudioEnv } from '../rally/StudioEnv';
 
 /**
  * Live 3D Sunlit Holographic Turntable for Home Lobby, 5x5 Garage Builder, and Skin Boutique
@@ -21,6 +22,7 @@ export class GarageTurntable {
   private _holoRing: THREE.Mesh;
   private _rafId = 0;
   private _disposed = false;
+  private _studioEnv: StudioEnv | null = null;
   private _clock = new THREE.Clock();
   private _bounceTimer = 0;
   private _dragYaw = 0.55;
@@ -44,7 +46,9 @@ export class GarageTurntable {
     this._renderer.shadowMap.enabled = true;
     this._renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this._renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this._renderer.toneMappingExposure = 1.12;
+    this._renderer.toneMappingExposure = 1.08;
+    this._studioEnv = createStudioEnv(this._renderer);
+    if (this._studioEnv) this._scene.environment = this._studioEnv.texture;
     container.innerHTML = '';
     container.appendChild(this._renderer.domElement);
 
@@ -218,6 +222,8 @@ export class GarageTurntable {
       }
     });
     disposeObject3D(this._scene);
+    this._studioEnv?.dispose();
+    this._studioEnv = null;
     this._tankRig = null;
     this._renderer.dispose();
     this._renderer.forceContextLoss();

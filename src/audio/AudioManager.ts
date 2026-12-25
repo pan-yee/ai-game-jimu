@@ -13,7 +13,20 @@ const BGM_PATHS: Record<BgmTrackId, string> = {
 function makeRallyMix(ctx: AudioContext, volume: number) {
   const output = ctx.createGain();
   output.gain.value = volume;
-  output.connect(ctx.destination);
+  // Feature-detect DynamicsCompressor so mock AudioContexts in tests connect straight to destination.
+  let compressor: DynamicsCompressorNode | undefined;
+  if (typeof ctx.createDynamicsCompressor === 'function') {
+    compressor = ctx.createDynamicsCompressor();
+    compressor.threshold.value = -10;
+    compressor.knee.value = 12;
+    compressor.ratio.value = 6;
+    compressor.attack.value = 0.004;
+    compressor.release.value = 0.14;
+    output.connect(compressor);
+    compressor.connect(ctx.destination);
+  } else {
+    output.connect(ctx.destination);
+  }
   const rate = 16000;
   const motor = ctx.createBuffer(1, rate, rate);
   const road = ctx.createBuffer(1, rate, rate);
@@ -30,7 +43,7 @@ function makeRallyMix(ctx: AudioContext, volume: number) {
     low += 0.08 * (high - low);
     noise[i] = (high - low) * Math.min(1, i / 80, (rate - 1 - i) / 80);
   }
-  return { output, motor, road };
+  return { output, compressor, motor, road };
 }
 
 function startLoop(ctx: AudioContext, buffer: AudioBuffer, output: GainNode) {
@@ -68,6 +81,8 @@ export class AudioManager {
   private _pickupChain = 0;
   private _lastPickupMs = 0;
   private _lowHpMode = false;
+  private _duckFactor = 1;
+  private _duckTimer?: ReturnType<typeof setTimeout>;
 
   // Mini-games play their music through the SDK, but use the same synthesizer
   // for the click, pickup pitch chain, suspension, boost and finish effects.
@@ -75,9 +90,35 @@ export class AudioManager {
     if (context !== this._ctx) {
       this.stopDrive();
       this._rallyMix?.output.disconnect();
+      this._rallyMix?.compressor?.disconnect();
       this._rallyMix = undefined;
     }
     this._ctx = context;
+  }
+
+  private _sfxDest(ctx: AudioContext): AudioNode {
+    if (typeof ctx.createDynamicsCompressor === 'function') {
+      return (this._rallyMix ??= makeRallyMix(ctx, this._sfxVolume)).output;
+    }
+    return ctx.destination;
+  }
+
+  /** Temporarily duck BGM during fanfares, castle smashes, or perfect parries. */
+  public duckBgm(ms = 650, level = 0.42): void {
+    this._duckFactor = Math.max(0.15, Math.min(1, level));
+    if (this._currentTrack) {
+      const el = this._bgmElements[this._currentTrack];
+      if (el) el.volume = this._effectiveBgmVol();
+    }
+    if (this._duckTimer) clearTimeout(this._duckTimer);
+    this._duckTimer = setTimeout(() => {
+      this._duckFactor = 1;
+      this._duckTimer = undefined;
+      if (this._currentTrack) {
+        const el = this._bgmElements[this._currentTrack];
+        if (el) el.volume = this._effectiveBgmVol();
+      }
+    }, ms);
   }
 
   public unlock(): void {
@@ -130,7 +171,7 @@ export class AudioManager {
   }
 
   private _effectiveBgmVol(): number {
-    return this._bgmVolume * (this._lowHpMode ? 0.75 : 1.0);
+    return this._bgmVolume * (this._lowHpMode ? 0.75 : 1.0) * this._duckFactor;
   }
 
   public playBgm(track: BgmTrackId): void {
@@ -267,11 +308,101 @@ export class AudioManager {
     }
   }
 
+  /** Subtle watch-chime when the fitting marker enters the Golden Zone. */
+  public playGoldWindowCue(): void {
+    const ctx = this._ctx;
+    if (!ctx || ctx.state !== 'running' || this._sfxVolume <= 0.001) return;
+    const dest = this._sfxDest(ctx);
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const level = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(1320, now);
+    osc.frequency.exponentialRampToValueAtTime(1760, now + 0.07);
+    level.gain.setValueAtTime(0, now);
+    level.gain.linearRampToValueAtTime(0.11 * this._sfxVolume, now + 0.006);
+    level.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+    osc.connect(level);
+    level.connect(dest);
+    osc.start(now);
+    osc.stop(now + 0.15);
+  }
+
+  /** Airy sweep for aerial flips vs crisp tire chirp for ground drifts. */
+  public playTrickLaunch(airborne: boolean): void {
+    const ctx = this._ctx;
+    if (!ctx || ctx.state !== 'running' || this._sfxVolume <= 0.001) return;
+    const dest = this._sfxDest(ctx);
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const level = ctx.createGain();
+    osc.type = airborne ? 'sine' : 'triangle';
+    osc.frequency.setValueAtTime(airborne ? 280 : 520, now);
+    osc.frequency.exponentialRampToValueAtTime(airborne ? 940 : 340, now + 0.16);
+    level.gain.setValueAtTime(0, now);
+    level.gain.linearRampToValueAtTime(0.16 * this._sfxVolume, now + 0.012);
+    level.gain.exponentialRampToValueAtTime(0.0001, now + 0.2);
+    osc.connect(level);
+    level.connect(dest);
+    osc.start(now);
+    osc.stop(now + 0.21);
+  }
+
+  /** Ascending pentatonic chime per consecutive green gate passed. */
+  public playGateStreak(count: number): void {
+    const ctx = this._ctx;
+    if (!ctx || ctx.state !== 'running' || this._sfxVolume <= 0.001) return;
+    const dest = this._sfxDest(ctx);
+    const notes = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5];
+    const base = notes[Math.min(notes.length - 1, Math.max(0, count - 1))];
+    const now = ctx.currentTime;
+    const plays = count >= 6 ? [base, base * 1.5, base * 2] : [base];
+    plays.forEach((hz, i) => {
+      const t = now + i * 0.045;
+      const osc = ctx.createOscillator();
+      const level = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(hz, t);
+      osc.frequency.exponentialRampToValueAtTime(hz * 1.02, t + 0.18);
+      level.gain.setValueAtTime(0, t);
+      level.gain.linearRampToValueAtTime((0.15 / (i + 1)) * this._sfxVolume, t + 0.008);
+      level.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+      osc.connect(level);
+      level.connect(dest);
+      osc.start(t);
+      osc.stop(t + 0.23);
+    });
+  }
+
+  /** Joyous sparkling star ding when completing a bonus stage goal mid-race. */
+  public playStarChime(): void {
+    const ctx = this._ctx;
+    if (!ctx || ctx.state !== 'running' || this._sfxVolume <= 0.001) return;
+    const dest = this._sfxDest(ctx);
+    const now = ctx.currentTime;
+    [987.77, 1479.98].forEach((hz, i) => {
+      const t = now + i * 0.06;
+      const osc = ctx.createOscillator();
+      const level = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(hz, t);
+      level.gain.setValueAtTime(0, t);
+      level.gain.linearRampToValueAtTime(0.14 * this._sfxVolume, t + 0.005);
+      level.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
+      osc.connect(level);
+      level.connect(dest);
+      osc.start(t);
+      osc.stop(t + 0.29);
+    });
+  }
+
   /** 1. Crisp ABS plastic brick pickup click with +0.03 semitone pitch ramp */
   public playBrickPickup(isGold = false): void {
     const ctx = this.ctx;
     if (!ctx) return;
     const nowMs = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+    // Deduplicate ultra-tight bursts so magnet sweeps stay crisp without clipping
+    if (!isGold && nowMs - this._lastPickupMs < 18) return;
     if (nowMs - this._lastPickupMs > 460) {
       this._pickupChain = 0;
     } else {
@@ -280,6 +411,7 @@ export class AudioManager {
     this._lastPickupMs = nowMs;
     const pitch = (isGold ? 1.18 : 1.0) * (1 + this._pickupChain * 0.03);
     const now = ctx.currentTime;
+    const dest = this._sfxDest(ctx);
 
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -289,7 +421,7 @@ export class AudioManager {
     gain.gain.setValueAtTime(0.24 * this._sfxVolume, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.044);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(dest);
     osc.start(now);
     osc.stop(now + 0.048);
 
@@ -302,7 +434,7 @@ export class AudioManager {
       sGain.gain.setValueAtTime(0.14 * this._sfxVolume, now);
       sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
       shimmer.connect(sGain);
-      sGain.connect(ctx.destination);
+      sGain.connect(dest);
       shimmer.start(now);
       shimmer.stop(now + 0.11);
     }
@@ -385,6 +517,7 @@ export class AudioManager {
   public playPerfectParry(): void {
     const ctx = this.ctx;
     if (!ctx) return;
+    this.duckBgm(500, 0.5);
     const now = ctx.currentTime;
     const freqs = [1046.5, 1567.98, 2093.0, 3135.96];
     freqs.forEach((f, idx) => {
@@ -395,7 +528,7 @@ export class AudioManager {
       gain.gain.setValueAtTime((0.28 / (idx + 1)) * this._sfxVolume, now);
       gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.58);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this._sfxDest(ctx));
       osc.start(now);
       osc.stop(now + 0.6);
     });
@@ -503,12 +636,14 @@ export class AudioManager {
   public playFanfare(kind: 'levelup' | 'evolution' | 'chest' | 'victory'): void {
     const ctx = this.ctx;
     if (!ctx) return;
+    this.duckBgm(850, 0.35);
     const now = ctx.currentTime;
     const notes =
       kind === 'levelup'
         ? [523.25, 659.25, 783.99, 1046.5]
         : [698.46, 880.0, 1046.5, 1318.51, 1396.91, 1760.0];
     const step = kind === 'levelup' ? 0.065 : 0.075;
+    const dest = this._sfxDest(ctx);
     notes.forEach((freq, i) => {
       const start = now + i * step;
       const dur = i === notes.length - 1 ? 0.55 : 0.16;
@@ -519,7 +654,7 @@ export class AudioManager {
       g.gain.setValueAtTime(0.24 * this._sfxVolume, start);
       g.gain.exponentialRampToValueAtTime(0.001, start + dur);
       osc.connect(g);
-      g.connect(ctx.destination);
+      g.connect(dest);
       osc.start(start);
       osc.stop(start + dur + 0.02);
     });

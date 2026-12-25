@@ -431,15 +431,17 @@ const chassisKits = [speedKit, treasureKit, stuntKit];
 
 export class RallyCar {
   readonly root = new THREE.Group();
-  private readonly plastic = new THREE.MeshPhongMaterial({
+  private readonly plastic = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    shininess: 56,
-    specular: 0x485161,
+    roughness: 0.3,
+    metalness: 0.04,
+    envMapIntensity: 0.58,
   });
-  private readonly rubber = new THREE.MeshPhongMaterial({
+  private readonly rubber = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    shininess: 29,
-    specular: 0x2e384c,
+    roughness: 0.88,
+    metalness: 0.02,
+    envMapIntensity: 0.24,
   });
   private readonly shell = new THREE.Mesh(buildShell(), this.plastic);
   private readonly springs = new THREE.Mesh(buildSprings(), this.plastic);
@@ -475,7 +477,10 @@ export class RallyCar {
     this.badge?.removeFromParent();
     this.badge?.geometry.dispose();
     this.badge = next ? new THREE.Mesh(awardKit(next), this.plastic) : undefined;
-    if (this.badge) this.shell.add(this.badge);
+    if (this.badge) {
+      this.badge.castShadow = this.badge.receiveShadow = true;
+      this.shell.add(this.badge);
+    }
   }
 
   private setChassis(id: number) {
@@ -491,6 +496,7 @@ export class RallyCar {
       build(left, -1);
       build(right, 1);
       this.kit = new THREE.Mesh(left.bake(right), this.plastic);
+      this.kit.castShadow = this.kit.receiveShadow = true;
       this.kits.set(id, this.kit);
     }
     this.shell.add(this.kit);
@@ -581,6 +587,20 @@ export class RallyCar {
       }
     }
     this.suspension = new THREE.Mesh(axles[0].bake(axles[1]), this.plastic);
+    for (const m of [
+      this.shell,
+      this.springs,
+      this.suspension,
+      this.wing,
+      this.floats,
+      this.turbo,
+      this.magnet,
+      this.custom,
+      ...this.wheels,
+    ]) {
+      m.castShadow = true;
+      m.receiveShadow = true;
+    }
     this.wheels.forEach((w) => (w.rotation.order = 'YXZ'));
     this.wing.position.y = 1.44;
     this.shell.add(this.custom, this.turbo, this.magnet, this.wing);

@@ -15,6 +15,10 @@ import type { RallyRun } from './RallyRun';
 export type Tab = TourMode | 'closet';
 const tabNames: Record<Tab, string> = { tour: '巡回赛', weekly: '周赛', endless: '无尽', closet: '收藏' };
 const stars = (n: number) => '★'.repeat(n) + '☆'.repeat(3 - n);
+const starCascade = (n: number) =>
+  [0, 1, 2]
+    .map((i) => `<span class="rt-star${i < n ? ' on' : ''}" style="--i:${i}">${i < n ? '★' : '☆'}</span>`)
+    .join('');
 const pad = (n: number) => String(n).padStart(2, '0');
 const cloud = (x: number, y: number) =>
   `<path transform="translate(${x} ${y})" fill="#fff" opacity=".35" d="M0 10h10V4h16V0h17v5h11v5h13v6H0Z"/>`;
@@ -171,7 +175,7 @@ export function tourResults(
   return `<div class="rr-overlay rr-podium rt-end"><section class="rr-sheet result">
       <b class="rr-ribbon">${headline}</b>
       <h3>${cup || relay ? worlds[s.world].name : chapter(s)} · ${s.title}</h3>
-      <strong class="rt-stars">${cup || relay ? run.score + ' 分' : stars(p.stars)}</strong>
+      <strong class="rt-stars">${cup || relay ? run.score + ' 分' : starCascade(p.stars)}</strong>
       <div class="rt-report">${report}</div>
       <small>${run.time.toFixed(2)} s　${run.bricks} 金砖　${run.boosts} / 6 绿门${mode === 'tour' ? '　' + run.score + ' 分' : ''}</small>
       ${p.coins ? `<div class="rt-loot">${p.discovered ? '新车入册 · ' : ''}${p.levelUp ? '升级！ ' : ''}经验 +${p.xp}　金币 +${p.coins * (p.doubled ? 2 : 1) + p.bonus}</div>` : analysis ? '' : '<small>跟随绿门提示，试试推荐的零件组合</small>'}

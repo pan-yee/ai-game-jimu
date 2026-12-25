@@ -3,7 +3,7 @@
   --sun: #ffdc32;
   --pad: max(16px, 3.2vmin);
   --top: max(var(--pad), env(safe-area-inset-top));
-  --bottom: max(24px, 4.8vh, calc(env(safe-area-inset-bottom) + 12px));
+  --bottom: max(12px, 2.2vh, calc(env(safe-area-inset-bottom) + 8px));
   position: absolute;
   inset: 0;
   color: var(--ink);
@@ -440,8 +440,8 @@
   pointer-events: none;
 }
 .rr-choice > b {
-  bottom: calc(100% + 13px);
-  font-size: clamp(13px, 2.1vmin, 20px);
+  bottom: calc(100% + 5px);
+  font-size: clamp(12px, 1.85vmin, 16px);
 }
 .rr-choice > div,
 .rr-drive {
@@ -1262,10 +1262,10 @@
   }
 }
 .rr-choice > .rr-fit {
-  min-width: 14.6em;
+  min-width: 13.8em;
   border: 2px solid #fff;
   text-align: center;
-  padding: 0.48em 0.76em;
+  padding: 0.32em 0.72em;
 }
 .rr-fit > span {
   margin-right: 0.7em;
@@ -1273,6 +1273,19 @@
 }
 .rr-fit.lit {
   background: #007554;
+  border-color: #ffe85a;
+  box-shadow:
+    0 0 0 3px #ffe85a66,
+    0 0 18px #ffe24588;
+  animation: rr-gold-pulse 0.45s ease-in-out infinite alternate;
+}
+@keyframes rr-gold-pulse {
+  from {
+    transform: translateX(-50%) scale(1);
+  }
+  to {
+    transform: translateX(-50%) scale(1.045);
+  }
 }
 .rr-fit i:not([hidden]) {
   display: block;
@@ -1598,6 +1611,145 @@
   border-top: 10px solid #47fffb;
   border-bottom: none;
   filter: drop-shadow(0 2px 1px #023e6f);
+}
+/* Live score readout inside top bar, compact on narrow screens */
+.rr-score-live {
+  gap: 2px !important;
+  padding-left: 10px;
+  border-left: 1.5px solid #ffffff38;
+  color: #ffea66;
+  font-size: 0.92em;
+}
+.rr-score-live small {
+  font-size: 0.7em;
+  color: #cde6ff;
+}
+@media (max-width: 560px) {
+  .rr-score-live {
+    display: none !important;
+  }
+}
+/* Brief non-blocking launch banner */
+.rr-launch {
+  position: absolute;
+  left: 50%;
+  top: 26%;
+  transform: translateX(-50%);
+  padding: 0.4em 1.25em;
+  border-radius: 14px;
+  border: 3px solid var(--ink);
+  background: linear-gradient(180deg, #fff59e, #ffc821);
+  color: var(--ink);
+  font-size: clamp(18px, 3.6vmin, 30px);
+  font-weight: 1000;
+  white-space: nowrap;
+  box-shadow: 0 5px 0 var(--ink);
+  pointer-events: none;
+  opacity: 0;
+  animation: rr-launch 1.05s cubic-bezier(0.22, 0.85, 0.35, 1.15) forwards;
+}
+@keyframes rr-launch {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 10px) scale(0.86);
+  }
+  16%,
+  65% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -14px) scale(1.04);
+  }
+}
+/* Edge speed glow during boost & brief impact rim flash on hit */
+.rr-race::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s ease-out;
+  box-shadow: inset 0 0 70px rgba(32, 245, 255, 0);
+}
+.rr-race.boosting::after {
+  opacity: 1;
+  box-shadow: inset 0 0 84px rgba(32, 245, 255, 0.36);
+}
+.rr-race.damaged::after {
+  animation: rr-hit-vignette 0.42s ease-out;
+}
+@keyframes rr-hit-vignette {
+  0% {
+    opacity: 1;
+    box-shadow: inset 0 0 96px rgba(255, 42, 64, 0.62);
+  }
+  100% {
+    opacity: 0;
+    box-shadow: inset 0 0 96px rgba(255, 42, 64, 0);
+  }
+}
+/* Subtle golden shimmer on recommended part card */
+.rally .rr-part.rec {
+  box-shadow:
+    inset 0 3px 0 #ffffffa0,
+    inset 0 -5px 0 var(--edge),
+    0 0 0 2px #fff28a,
+    0 4px 0 var(--ink),
+    0 10px 20px #ffb8184d;
+}
+/* Tactile pulse on ready trick button */
+.rally .lanes button.rr-trick:not(:disabled):not(.done) {
+  background: linear-gradient(180deg, #fff582, #ffb819);
+  --edge: #b56500;
+  color: var(--ink);
+  animation: rr-trick-pulse 0.5s ease-in-out infinite alternate;
+}
+@keyframes rr-trick-pulse {
+  from {
+    box-shadow:
+      inset 0 3px 0 #ffffffa0,
+      inset 0 -5px 0 var(--edge),
+      0 0 0 2px #fff,
+      0 4px 0 var(--ink);
+  }
+  to {
+    box-shadow:
+      inset 0 3px 0 #ffffffa0,
+      inset 0 -5px 0 var(--edge),
+      0 0 0 4px #ffe857,
+      0 0 18px #ffd732b3,
+      0 4px 0 var(--ink);
+  }
+}
+/* Gentle auto-fading drag hint on home lobby */
+.rr-drag-hint {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: #0d2349c7;
+  color: #e6f7ff;
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+  pointer-events: none;
+  border: 1px solid #ffffff45;
+  animation: rr-hint-float 2.4s ease-in-out infinite;
+}
+@keyframes rr-hint-float {
+  0%,
+  100% {
+    opacity: 0.9;
+    transform: translate(-50%, 0);
+  }
+  50% {
+    opacity: 0.62;
+    transform: translate(-50%, -3px);
+  }
 }
 .rr-gap {
   position: absolute;

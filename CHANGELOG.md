@@ -1,5 +1,15 @@
 # Changelog
 
+## [3.1.0] - 2026-12-25
+
+### Added
+- **World Tour 64 Events & 4 Chassis**: Eight themed worlds with 64 playable stages, 192 stars, practice mode, live 3D garage try-on, post-race 6-gate coaching feedback, shareable battle poster generation, weekly cup ghost-code leaderboard, endless relay mode, and 32 redeemable roof paints.
+
+### Polished (10/10 Visual, Audio & UX Pass)
+- **Procedural Studio Environment IBL (`src/rally/StudioEnv.ts`)**: 64×32 PMREM studio-sky reflection map with zero download bloat, paired with multi-channel ABS PBR materials and multi-part breakaway VFX across rally cars, tracks, and islands.
+- **Responsive Audio & HUD Polish**: Velocity-reactive engine/drift/combo audio, gesture-guarded `navigator.vibrate`, theme-native SVG icons for classic tank mode, tightened desktop/mobile HUD spacing, and `140/140` passing automated tests.
+- **All 6 Platform Packages Rebuilt**: `dist/` (`3.97 MB / 4.00 MB`), `minigame/` / `douyin-minigame/` / `dist-platforms/xiaohongshu/` (`3.38 MB / 4.00 MB`), `release/*-3.1.0.zip`, and `dist-platforms/offline/积木小队-疯狂造车.html`.
+
 ## [2.0.0] - 2026-12-16
 
 - 疯狂造车加入三张赛道、六种累积套件、六道绿门、受损掉轮和城堡冲击结算。

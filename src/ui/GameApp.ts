@@ -44,17 +44,55 @@ type ScreenId =
   | 'codex'
   | 'battle';
 
+const UI_ICONS = {
+  brick: '<rect x="3" y="8" width="18" height="11" rx="2"/><path d="M6 8V5h4v3m4 0V5h4v3"/>',
+  gem: '<path d="M6 3h12l4 6-10 12L2 9zM2 9h20M12 21 8 9l4-6 4 6z"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.9 4.9l2.1 2.1m10 10 2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/>',
+  fire: '<path d="M12 2c1 4 6 6 6 12a6 6 0 1 1-12 0c0-3 2-5 3-7 0 2 1 3 2 3-1-3 0-6 1-8z"/>',
+  wrench: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2-2z"/>',
+  palette: '<path d="M12 3a9 9 0 1 0 0 18h1a2.5 2.5 0 0 0 0-5h-1a2 2 0 0 1 0-4h5a4 4 0 0 0 0-8z"/><circle cx="7.5" cy="11.5" r="1"/><circle cx="9.5" cy="7.5" r="1"/><circle cx="14.5" cy="7.5" r="1"/>',
+  chest: '<rect x="3" y="8" width="18" height="12" rx="2"/><path d="M3 12h18M8 8V6a4 4 0 0 1 8 0v2m-4 4v3"/>',
+  puzzle: '<path d="M19 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-5a2 2 0 1 0 0-4V6a2 2 0 0 1 2-2h3a2 2 0 1 1 4 0h3a2 2 0 0 1 2 2v3a2 2 0 1 0 0 4z"/>',
+  book: '<path d="M4 5a2 2 0 0 1 2-2h6v18H6a2 2 0 0 0-2 2zm16 0a2 2 0 0 0-2-2h-6v18h6a2 2 0 0 1 2 2z"/>',
+  map: '<path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3zm6-3v15m6-12v15"/>',
+  boss: '<path d="M12 3 4 7v6c0 5 3.5 7.5 8 8 4.5-.5 8-3 8-8V7zm-3 8h.01M15 11h.01M9 15h6"/>',
+  bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  shield: '<path d="M12 2 4 5v6c0 5 3.4 9.5 8 11 4.6-1.5 8-6 8-11V5z"/>',
+  car: '<path d="M5 17H3v-5l2-5h14l2 5v5h-2m-9 0h6"/><circle cx="7.5" cy="17" r="2"/><circle cx="16.5" cy="17" r="2"/>',
+  mouse: '<rect x="7" y="3" width="10" height="18" rx="5"/><path d="M12 7v4"/>',
+  music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+  volume: '<path d="M11 5 6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7M19 5a9 9 0 0 1 0 14"/>',
+  target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/>',
+  spark: '<path d="m12 3 2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z"/>',
+  trash: '<path d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14M10 11v6m4-6v6"/>',
+  alert: '<path d="M12 3 2 20h20zM12 9v5m0 3h.01"/>',
+  trophy: '<path d="M6 4h12v5a6 6 0 0 1-12 0zM6 6H3v2a3 3 0 0 0 3 3m12-5h3v2a3 3 0 0 1-3 3m-6 4v4m-4 0h8"/>',
+  save: '<path d="M5 3h11l4 4v14H5zM9 3v6h6V3M8 21v-7h8v7"/>',
+  copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  download: '<path d="M12 3v12m-5-5 5 5 5-5M4 19h16"/>',
+  folder: '<path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  star: '<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z"/>',
+  refresh: '<path d="M21 12a9 9 0 1 1-2.6-6.4L21 8m0-5v5h-5"/>',
+  home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  magnet: '<path d="M5 4v9a7 7 0 0 0 14 0V4h-4v9a3 3 0 0 1-6 0V4zM5 8h4m6 0h4"/>',
+} as const;
+
+function uiIcon(name: keyof typeof UI_ICONS): string {
+  return `<svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${UI_ICONS[name]}</svg>`;
+}
+
 const UGC_BRUSHES: Array<{ id: UGCTileID; icon: string; name: string; color: string }> = [
   { id: UGCTileID.EMPTY, icon: '·', name: '空地', color: '#1e293b' },
-  { id: UGCTileID.LOW_BRICK_WALL, icon: '🧱', name: '可毁矮墙', color: '#dc2626' },
-  { id: UGCTileID.INDESTRUCT_ARMOR, icon: '🛡️', name: '黑铁装甲', color: '#475569' },
-  { id: UGCTileID.WATCHTOWER, icon: '🗼', name: '能量瞭望塔', color: '#2563eb' },
-  { id: UGCTileID.SPRING_PAD, icon: '🌀', name: '弹簧跳板', color: '#eab308' },
-  { id: UGCTileID.EXPLOSIVE_BARREL, icon: '🛢️', name: '连锁红油桶', color: '#f97316' },
-  { id: UGCTileID.LAVA_OR_TELEPORT, icon: '⚡', name: '岩浆/传送垫', color: '#9333ea' },
-  { id: UGCTileID.BASE_CORE, icon: '💎', name: '基地核心', color: '#06b6d4' },
-  { id: UGCTileID.HERO_SPAWN, icon: '🚀', name: '主角出生点', color: '#16a34a' },
-  { id: UGCTileID.ENEMY_SPAWN, icon: '👾', name: '敌军刷怪点', color: '#991b1b' },
+  { id: UGCTileID.LOW_BRICK_WALL, icon: '墙', name: '可毁矮墙', color: '#dc2626' },
+  { id: UGCTileID.INDESTRUCT_ARMOR, icon: '甲', name: '黑铁装甲', color: '#475569' },
+  { id: UGCTileID.WATCHTOWER, icon: '塔', name: '能量瞭望塔', color: '#2563eb' },
+  { id: UGCTileID.SPRING_PAD, icon: '弹', name: '弹簧跳板', color: '#eab308' },
+  { id: UGCTileID.EXPLOSIVE_BARREL, icon: '桶', name: '连锁红油桶', color: '#f97316' },
+  { id: UGCTileID.LAVA_OR_TELEPORT, icon: '电', name: '岩浆/传送垫', color: '#9333ea' },
+  { id: UGCTileID.BASE_CORE, icon: '核', name: '基地核心', color: '#06b6d4' },
+  { id: UGCTileID.HERO_SPAWN, icon: '我', name: '主角出生点', color: '#16a34a' },
+  { id: UGCTileID.ENEMY_SPAWN, icon: '敌', name: '敌军刷怪点', color: '#991b1b' },
 ];
 
 export class GameApp {
@@ -227,9 +265,9 @@ export class GameApp {
         <button class="brick-btn yellow sm" data-action="go-rally">疯狂造车</button>
         <div class="currency-bar">
           <div class="curr-chip star">★ ${totalStars} / ${maxStars}</div>
-          <div class="curr-chip gold">🧱 ${p.coins.toLocaleString()}</div>
-          <div class="curr-chip cyan">💎 ${p.crystals.toLocaleString()}</div>
-          <button class="brick-btn slate sm" data-action="toggle-settings">⚙️ 设置</button>
+          <div class="curr-chip gold">${uiIcon('brick')} ${p.coins.toLocaleString()}</div>
+          <div class="curr-chip cyan">${uiIcon('gem')} ${p.crystals.toLocaleString()}</div>
+          <button class="brick-btn slate sm" data-action="toggle-settings">${uiIcon('gear')} 设置</button>
         </div>
       </header>
     `;
@@ -265,7 +303,7 @@ export class GameApp {
               <div>
                 <div class="home-hero-banner">
                   <img src="./assets/cover_hero.jpg" alt="积木小队实机" />
-                  <div class="home-hero-badge">🔥 6大章节 · 18关多部位Boss战</div>
+                  <div class="home-hero-badge">${uiIcon('fire')} 6大章节 · 18关多部位Boss战</div>
                 </div>
                 <div class="feature-pills">
                   <span class="feature-pill">5×5 自由拼装</span>
@@ -297,38 +335,38 @@ export class GameApp {
             <div class="glass-panel home-center">
               <div style="display:flex;justify-content:space-between;width:100%;align-items:center;">
                 <span class="rarity-tag" style="background:rgba(250,204,21,0.2);color:#fde047;">3D 实时全息战车展台</span>
-                <button class="brick-btn sm" data-action="go-garage">🔧 改装 5×5 底盘</button>
+                <button class="brick-btn sm" data-action="go-garage">${uiIcon('wrench')} 改装 5×5 底盘</button>
               </div>
               <div class="turntable-mount" id="home-turntable"></div>
-              <div class="turntable-hint">🖱️ 左右拖拽 360° 欣赏当前 5×5 拼装与 PBR 材质涂装</div>
+              <div class="turntable-hint">${uiIcon('mouse')} 左右拖拽 360° 欣赏当前 5×5 拼装与 PBR 材质涂装</div>
             </div>
 
             <!-- Right: Commercial System Navigation Deck -->
             <div class="glass-panel" style="padding:16px;display:flex;flex-direction:column;justify-content:space-between;gap:12px;">
               <div>
                 <button class="brick-btn lg" style="width:100%;margin-bottom:12px;" data-action="go-campaign">
-                  🗺️ 六大章节闯关战役
+                  ${uiIcon('map')} 六大章节闯关战役
                 </button>
                 <div class="nav-deck">
                   <button class="nav-tile" data-action="go-garage">
-                    <span class="nt-title">🔧 积木车库</span>
+                    <span class="nt-title">${uiIcon('wrench')} 积木车库</span>
                     <span class="nt-sub">5×5网格 · 100EP</span>
                   </button>
                   <button class="nav-tile" data-action="go-skins">
-                    <span class="nt-title">🎨 涂装商店</span>
+                    <span class="nt-title">${uiIcon('palette')} 涂装商店</span>
                     <span class="nt-sub">零数值PBR材质</span>
                   </button>
                   <button class="nav-tile" data-action="go-chests">
-                    <span class="nt-title">🎁 宝箱与通行证</span>
+                    <span class="nt-title">${uiIcon('chest')} 宝箱与通行证</span>
                     <span class="nt-sub">4阶积木箱 · 奖励</span>
                     ${totalChests + claimablePass > 0 ? `<span class="red-dot">${totalChests + claimablePass}</span>` : ''}
                   </button>
                   <button class="nav-tile" data-action="go-ugc">
-                    <span class="nt-title">🧩 积木工坊</span>
+                    <span class="nt-title">${uiIcon('puzzle')} 积木工坊</span>
                     <span class="nt-sub">16×16地图分享码</span>
                   </button>
                   <button class="nav-tile" style="grid-column:span 2;" data-action="go-codex">
-                    <span class="nt-title">📖 视觉图鉴与合体画廊</span>
+                    <span class="nt-title">${uiIcon('book')} 视觉图鉴与合体画廊</span>
                     <span class="nt-sub">浏览 T1-T4 进化树、3D绑骨蓝图、PV 分镜与资料片原画</span>
                   </button>
                 </div>
@@ -404,7 +442,7 @@ export class GameApp {
                       </div>
                       <div style="font-size:11px;color:#94a3b8;margin-top:3px;">${c.modeLabel}</div>
                       <div style="font-size:12px;margin-top:4px;font-weight:800;color:${unlocked ? '#fde047' : '#94a3b8'};">
-                        ${unlocked ? `★ ${cStars} / 9` : `🔒 需累计 ${c.unlockStarsRequired}★ (当前 ${totalStars}★)`}
+                        ${unlocked ? `★ ${cStars} / 9` : `${uiIcon('lock')} 需累计 ${c.unlockStarsRequired}★ (当前 ${totalStars}★)`}
                       </div>
                     </div>
                   </div>
@@ -422,8 +460,8 @@ export class GameApp {
                   </div>
                   <h2 style="font-size:24px;font-weight:900;margin-bottom:6px;">${ch.name}</h2>
                   <p style="font-size:13px;color:#cbd5e1;margin-bottom:8px;">${ch.subtitle}</p>
-                  <div style="font-size:12px;color:#7dd3fc;">⚙️ 场景机关：${ch.hazardSummary}</div>
-                  <div style="font-size:12px;color:#fca5a5;margin-top:4px;">👾 关底巨型 Boss：${ch.bossName}</div>
+                  <div style="font-size:12px;color:#7dd3fc;">${uiIcon('gear')} 场景机关：${ch.hazardSummary}</div>
+                  <div style="font-size:12px;color:#fca5a5;margin-top:4px;">${uiIcon('boss')} 关底巨型 Boss：${ch.bossName}</div>
                 </div>
                 <div style="text-align:center;">
                   <img class="ch-boss-thumb" src="${ch.bossPortrait}" alt="${ch.bossName}" />
@@ -443,7 +481,7 @@ export class GameApp {
                         <div>
                           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
                             <span class="rarity-tag" style="background:${isBoss ? '#ef4444' : '#2563eb'};color:#fff;">
-                              ${isBoss ? '👾 关底 BOSS' : `第 ${idx + 1} 关`}
+                              ${isBoss ? `${uiIcon('boss')} 关底 BOSS` : `第 ${idx + 1} 关`}
                             </span>
                             <div class="star-row">
                               ${[1, 2, 3]
@@ -460,7 +498,7 @@ export class GameApp {
                         </div>
                         <div style="border-top:1px solid rgba(148,163,184,0.2);padding-top:10px;display:flex;flex-direction:column;gap:8px;">
                           <div style="display:flex;justify-content:space-between;font-size:12px;color:#93c5fd;">
-                            <span>首通奖励：🧱${st.rewardCoins} 💎${st.rewardCrystals}</span>
+                            <span>首通奖励：${uiIcon('brick')}${st.rewardCoins} ${uiIcon('gem')}${st.rewardCrystals}</span>
                             ${rec?.bestTimeSec ? `<span>最快 ${rec.bestTimeSec}s</span>` : ''}
                           </div>
                           <button
@@ -469,7 +507,7 @@ export class GameApp {
                             data-launch-stage="${st.id}"
                             ${!unlocked ? 'disabled' : ''}
                           >
-                            ${unlocked ? (isBoss ? '⚔️ 挑战巨型 Boss' : '▶ 开始闯关') : '🔒 通关前置解锁'}
+                            ${unlocked ? (isBoss ? `${uiIcon('boss')} 挑战巨型 Boss` : '▶ 开始闯关') : `${uiIcon('lock')} 通关前置解锁`}
                           </button>
                         </div>
                       </div>
@@ -482,7 +520,7 @@ export class GameApp {
                 !chUnlocked
                   ? `<div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-radius:12px;background:rgba(250,204,21,0.12);border:1px solid rgba(250,204,21,0.4);">
                       <span style="font-size:13px;color:#fef08a;">提示：通关前一章节或累计获得 ${ch.unlockStarsRequired}★ 即可解锁本章！想先体验本章机关？</span>
-                      <button class="brick-btn yellow sm" data-preview-stage="${ch.stages[0].id}">⚡ 抢先体验本章第 1 关</button>
+                      <button class="brick-btn yellow sm" data-preview-stage="${ch.stages[0].id}">${uiIcon('bolt')} 抢先体验本章第 1 关</button>
                     </div>`
                   : ''
               }
@@ -559,7 +597,7 @@ export class GameApp {
               <div style="margin-top:10px;">
                 <div class="stat-meter">
                   <div class="stat-meter-head">
-                    <span>⚡ 能量核载 (EP)</span>
+                    <span>${uiIcon('bolt')} 能量核载 (EP)</span>
                     <span style="color:${stats.totalEP > stats.maxEP ? '#ef4444' : '#fde047'};">${stats.totalEP} / ${stats.maxEP}</span>
                   </div>
                   <div class="stat-meter-track">
@@ -568,7 +606,7 @@ export class GameApp {
                 </div>
                 <div class="stat-meter">
                   <div class="stat-meter-head">
-                    <span>🏎️ 推重比移速 (重 ${stats.totalWeight}t)</span>
+                    <span>${uiIcon('car')} 推重比移速 (重 ${stats.totalWeight}t)</span>
                     <span style="color:#4ade80;">${stats.moveSpeed.toFixed(2)} m/s</span>
                   </div>
                   <div class="stat-meter-track">
@@ -577,7 +615,7 @@ export class GameApp {
                 </div>
                 <div class="stat-meter">
                   <div class="stat-meter-head">
-                    <span>🛡️ 四向反应装甲 (前/左/右/后)</span>
+                    <span>${uiIcon('shield')} 四向反应装甲 (前/左/右/后)</span>
                     <span style="color:#38bdf8;">${stats.frontArmor}/${stats.leftArmor}/${stats.rightArmor}/${stats.rearArmor}</span>
                   </div>
                   <div class="stat-meter-track">
@@ -589,7 +627,7 @@ export class GameApp {
                 </div>
                 ${
                   !stats.isValid
-                    ? `<div style="font-size:12px;color:#fca5a5;margin-bottom:8px;font-weight:800;">⚠️ 必须至少装配 1 个核心舱与 1 个主炮塔才能出击！</div>`
+                    ? `<div style="font-size:12px;color:#fca5a5;margin-bottom:8px;font-weight:800;">${uiIcon('alert')} 必须至少装配 1 个核心舱与 1 个主炮塔才能出击！</div>`
                     : ''
                 }
                 <button class="brick-btn yellow" style="width:100%;" data-action="go-campaign" ${!stats.isValid ? 'disabled' : ''}>
@@ -623,9 +661,9 @@ export class GameApp {
               <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;">
                 ${GARAGE_PRESETS.map(
                   (pr, idx) =>
-                    `<button class="brick-btn slate sm" data-preset="${idx}">⚡ 预设：${pr.name}</button>`
+                    `<button class="brick-btn slate sm" data-preset="${idx}">${uiIcon('bolt')} 预设：${pr.name}</button>`
                 ).join('')}
-                <button class="brick-btn red sm" data-action="clear-garage">🗑️ 清空底盘</button>
+                <button class="brick-btn red sm" data-action="clear-garage">${uiIcon('trash')} 清空底盘</button>
               </div>
             </div>
 
@@ -745,7 +783,7 @@ export class GameApp {
                     ? '✓ 当前已装备'
                     : p.unlockedSkins.includes(previewSkin.id)
                     ? '立即装备此涂装'
-                    : `🧱 ${previewSkin.priceCoins} 解锁并装备`
+                    : `${uiIcon('brick')} ${previewSkin.priceCoins} 解锁并装备`
                 }
               </button>
             </div>
@@ -765,7 +803,7 @@ export class GameApp {
                         </div>
                         <div style="font-size:12px;color:#94a3b8;min-height:32px;">${s.tagline}</div>
                         <button class="brick-btn sm ${eq ? 'green' : owned ? '' : 'yellow'}" data-buy-skin="${s.id}">
-                          ${eq ? '✓ 已装备' : owned ? '点击装备' : `🧱 ${s.priceCoins} 解锁`}
+                          ${eq ? '✓ 已装备' : owned ? '点击装备' : `${uiIcon('brick')} ${s.priceCoins} 解锁`}
                         </button>
                       </div>
                     `;
@@ -811,9 +849,9 @@ export class GameApp {
     const p = saveManager.profile;
     const boosts = p.crystalBoosts || { atkLv: 0, armorLv: 0, greedLv: 0 };
     const boostDefs: Array<{ key: 'atkLv' | 'armorLv' | 'greedLv'; name: string; desc: string; icon: string }> = [
-      { key: 'atkLv', name: '晶体火控增幅', desc: '每级永久 +3 基础攻击力', icon: '🔥' },
-      { key: 'armorLv', name: '纳米护甲镀层', desc: '每级永久 +15 装甲耐久', icon: '🛡️' },
-      { key: 'greedLv', name: '积木磁吸萃取', desc: '每级永久 +5% 经验转化效率', icon: '🧲' },
+      { key: 'atkLv', name: '晶体火控增幅', desc: '每级永久 +3 基础攻击力', icon: uiIcon('fire') },
+      { key: 'armorLv', name: '纳米护甲镀层', desc: '每级永久 +15 装甲耐久', icon: uiIcon('shield') },
+      { key: 'greedLv', name: '积木磁吸萃取', desc: '每级永久 +5% 经验转化效率', icon: uiIcon('magnet') },
     ];
     this._uiRoot.innerHTML = `
       <div class="shell-screen">
@@ -821,7 +859,7 @@ export class GameApp {
         ${this._renderTopBar(true, '四阶积木宝箱 · 晶体工坊与通行证')}
         <div class="screen-body" style="display:flex;flex-direction:column;gap:18px;">
           <div class="glass-panel" style="padding:18px;">
-            <h2 style="font-size:20px;font-weight:900;margin-bottom:12px;">🎁 四阶积木补给宝箱（可开出传说涂装与海量积木币）</h2>
+            <h2 style="font-size:20px;font-weight:900;margin-bottom:12px;">${uiIcon('chest')} 四阶积木补给宝箱（可开出传说涂装与海量积木币）</h2>
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;">
               ${(Object.keys(CHESTS) as ChestTier[])
                 .map((tier) => {
@@ -835,10 +873,10 @@ export class GameApp {
                         <span class="rarity-tag" style="background:${c.color}33;color:#fff;">背包 ×${owned}</span>
                       </div>
                       <div style="font-size:12px;color:#cbd5e1;">
-                        🧱 ${c.minCoins}~${c.maxCoins} · 💎 ${c.minCrystals}~${c.maxCrystals} · 涂装概率 ${Math.round(c.skinDropChance * 100)}%
+                        ${uiIcon('brick')} ${c.minCoins}~${c.maxCoins} · ${uiIcon('gem')} ${c.minCrystals}~${c.maxCrystals} · 涂装概率 ${Math.round(c.skinDropChance * 100)}%
                       </div>
                       <button class="brick-btn ${owned > 0 ? 'yellow' : ''}" data-open-chest="${tier}">
-                        ${owned > 0 ? '✨ 免费开启背包宝箱' : `🧱 ${c.priceCoins} 兑换开启`}
+                        ${owned > 0 ? `${uiIcon('spark')} 免费开启背包宝箱` : `${uiIcon('brick')} ${c.priceCoins} 兑换开启`}
                       </button>
                     </div>
                   `;
@@ -849,8 +887,8 @@ export class GameApp {
 
           <div class="glass-panel" style="padding:18px;">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px;">
-              <h2 style="font-size:20px;font-weight:900;">💎 能量水晶核心强化（永久战车科技）</h2>
-              <span style="font-size:12px;color:#67e8f9;font-weight:800;">当前持有：💎 ${p.crystals} 水晶</span>
+              <h2 style="font-size:20px;font-weight:900;">${uiIcon('gem')} 能量水晶核心强化（永久战车科技）</h2>
+              <span style="font-size:12px;color:#67e8f9;font-weight:800;">当前持有：${uiIcon('gem')} ${p.crystals} 水晶</span>
             </div>
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;">
               ${boostDefs
@@ -866,7 +904,7 @@ export class GameApp {
                       </div>
                       <div style="font-size:12px;color:#cbd5e1;">${b.desc}</div>
                       <button class="brick-btn sm ${maxed ? 'slate' : 'yellow'}" data-crystal-boost="${b.key}" ${maxed ? 'disabled' : ''}>
-                        ${maxed ? '✓ 已满级' : `💎 ${cost} 强化升级`}
+                        ${maxed ? '✓ 已满级' : `${uiIcon('gem')} ${cost} 强化升级`}
                       </button>
                     </div>
                   `;
@@ -877,7 +915,7 @@ export class GameApp {
 
           <div class="glass-panel" style="padding:18px;">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px;">
-              <h2 style="font-size:20px;font-weight:900;">🏆 赛季积木通行证（当前经验：${p.battlePassXP} XP）</h2>
+              <h2 style="font-size:20px;font-weight:900;">${uiIcon('trophy')} 赛季积木通行证（当前经验：${p.battlePassXP} XP）</h2>
               <span style="font-size:12px;color:#86efac;">闯关、拿三星、开宝箱均可自动累积通行证经验</span>
             </div>
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;">
@@ -948,17 +986,17 @@ export class GameApp {
     modal.className = 'modal-backdrop';
     modal.innerHTML = `
       <div class="glass-panel" style="padding:28px;max-width:440px;width:92%;text-align:center;border-color:${c.color};">
-        <div class="rarity-tag" style="background:${c.color};color:#fff;margin-bottom:10px;">✨ 宝箱彩虹爆发 ✨</div>
+        <div class="rarity-tag" style="background:${c.color};color:#fff;margin-bottom:10px;">${uiIcon('spark')} 宝箱彩虹爆发 ${uiIcon('spark')}</div>
         <img src="${c.image}" alt="${c.name}" style="width:190px;height:160px;object-fit:contain;margin:6px auto;display:block;filter:drop-shadow(0 0 24px ${c.color});" />
         <h2 style="font-size:24px;font-weight:900;margin:8px 0;">${c.name} 开启成功！</h2>
         <div style="display:flex;justify-content:center;gap:14px;margin:14px 0;font-size:18px;font-weight:900;">
-          <span style="color:#fde047;">🧱 +${coins} 积木币</span>
-          <span style="color:#67e8f9;">💎 +${crystals} 水晶</span>
+          <span style="color:#fde047;">${uiIcon('brick')} +${coins} 积木币</span>
+          <span style="color:#67e8f9;">${uiIcon('gem')} +${crystals} 水晶</span>
         </div>
         ${
           skinUnlocked
             ? `<div style="padding:10px;border-radius:12px;background:rgba(250,204,21,0.18);border:1.5px solid #facc15;margin-bottom:14px;">
-                <div style="font-size:12px;color:#fde047;font-weight:900;">🎉 欧皇降临！额外开出限定涂装：</div>
+                <div style="font-size:12px;color:#fde047;font-weight:900;">${uiIcon('trophy')} 欧皇降临！额外开出限定涂装：</div>
                 <strong style="font-size:16px;">${SKINS[skinUnlocked].name}</strong>
               </div>`
             : ''
@@ -1027,22 +1065,22 @@ export class GameApp {
               </div>
               <div style="display:grid;grid-template-columns:1fr auto;gap:8px;">
                 <button class="brick-btn yellow lg" id="ugc-play-btn">▶ 立即 3D 试玩此地图</button>
-                <button class="brick-btn green" id="ugc-save-draft-btn">💾 保存草稿</button>
+                <button class="brick-btn green" id="ugc-save-draft-btn">${uiIcon('save')} 保存草稿</button>
               </div>
 
               <div style="border-top:1px solid rgba(148,163,184,0.2);padding-top:10px;">
                 <div style="font-size:12px;font-weight:800;color:#fde047;margin-bottom:6px;">分享码 (BSQ1- RLE+CRC8)</div>
                 <input class="code-input" id="ugc-code-box" value="${shareCode}" />
                 <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;">
-                  <button class="brick-btn sm" id="ugc-copy-btn">📋 复制分享码</button>
-                  <button class="brick-btn purple sm" id="ugc-import-btn">📥 导入解析码</button>
+                  <button class="brick-btn sm" id="ugc-copy-btn">${uiIcon('copy')} 复制分享码</button>
+                  <button class="brick-btn purple sm" id="ugc-import-btn">${uiIcon('download')} 导入解析码</button>
                 </div>
               </div>
 
               ${
                 saveManager.profile.savedUgcCodes.length > 0
                   ? `<div style="border-top:1px solid rgba(148,163,184,0.2);padding-top:10px;">
-                      <div style="font-size:12px;font-weight:800;color:#7dd3fc;margin-bottom:6px;">📁 我的本地草稿库 (${saveManager.profile.savedUgcCodes.length})</div>
+                      <div style="font-size:12px;font-weight:800;color:#7dd3fc;margin-bottom:6px;">${uiIcon('folder')} 我的本地草稿库 (${saveManager.profile.savedUgcCodes.length})</div>
                       <div style="display:flex;flex-direction:column;gap:6px;max-height:130px;overflow-y:auto;">
                         ${saveManager.profile.savedUgcCodes
                           .map(
@@ -1063,7 +1101,7 @@ export class GameApp {
               }
 
               <div style="border-top:1px solid rgba(148,163,184,0.2);padding-top:10px;">
-                <div style="font-size:12px;font-weight:800;color:#86efac;margin-bottom:8px;">🌟 官方每周精选神图</div>
+                <div style="font-size:12px;font-weight:800;color:#86efac;margin-bottom:8px;">${uiIcon('star')} 官方每周精选神图</div>
                 <div style="display:flex;flex-direction:column;gap:8px;">
                   ${FEATURED_UGC_MAPS.map(
                     (fm, idx) => `
@@ -1254,7 +1292,7 @@ export class GameApp {
     const p = saveManager.profile;
     const stats = evaluateGarageBuild(p.garageLayout);
     if (!stats.isValid) {
-      this.showToast('⚠️ 请先在积木车库装配至少 1 个核心舱和 1 个主炮塔！', 'red');
+      this.showToast('请先在积木车库装配至少 1 个核心舱和 1 个主炮塔！', 'red');
       this.navigate('garage');
       return;
     }
@@ -1367,7 +1405,7 @@ export class GameApp {
           </div>
           <div id="hud-base-wrap" class="hud-card" style="width:min(320px,100%);display:${stage.hasBaseCore ? 'block' : 'none'};padding:7px 12px;">
             <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:900;margin-bottom:3px;">
-              <span style="color:#67e8f9;">💎 基地核心耐久</span>
+              <span style="color:#67e8f9;">${uiIcon('gem')} 基地核心耐久</span>
               <span id="hud-base-txt">500 / 500</span>
             </div>
             <div class="seg-bar" style="height:10px;"><div class="seg-bar-fill base" id="hud-base-bar" style="width:100%"></div></div>
@@ -1406,17 +1444,17 @@ export class GameApp {
           ${
             isTouch
               ? `<button class="fire-btn" id="hud-fire-btn" style="display:${saveManager.profile.settings.autoFire ? 'none' : 'flex'};">
-                  <span style="font-size:18px;">🔥</span>
+                  <span style="font-size:18px;">${uiIcon('fire')}</span>
                   <span>开火</span>
                 </button>`
               : ''
           }
           <button class="combine-btn" id="hud-combine-btn" style="display:${saveManager.profile.coopMode === 'solo' ? 'none' : 'flex'};">
-            <span style="font-size:16px;">⚡</span>
+            <span style="font-size:16px;">${uiIcon('bolt')}</span>
             <span id="hud-combine-txt">0%</span>
           </button>
           <button class="parry-btn" id="hud-parry-btn">
-            <span style="font-size:20px;">🛡️</span>
+            <span style="font-size:20px;">${uiIcon('shield')}</span>
             <span id="hud-parry-txt">弹反盾</span>
           </button>
         </div>
@@ -1592,7 +1630,7 @@ export class GameApp {
           bossWrap.innerHTML = `
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
               <strong style="font-size:14px;color:#fca5a5;">
-                👾 ${b.name} ${b.paralyzed ? '⚡ 瘫痪(2.5×暴击!)' : b.shielded ? '🛡️ 护盾中(打炮塔!)' : b.phase === 2 ? '🔥 狂暴P2' : ''}
+                ${uiIcon('boss')} ${b.name} ${b.paralyzed ? `${uiIcon('bolt')} 瘫痪(2.5×暴击!)` : b.shielded ? `${uiIcon('shield')} 护盾中(打炮塔!)` : b.phase === 2 ? `${uiIcon('fire')} 狂暴P2` : ''}
               </strong>
               <span style="font-size:12px;font-weight:900;">${b.hp} / ${b.maxHp}</span>
             </div>
@@ -1631,7 +1669,7 @@ export class GameApp {
     const miniSig = `${snap.kills}:${snap.parries}:${snap.bricksCollected}`;
     if (statsMini && miniSig !== this._lastMiniSig) {
       this._lastMiniSig = miniSig;
-      statsMini.innerHTML = `<span>💥 击毁 ${snap.kills}</span><span>⚡ 弹反 ${snap.parries}</span><span>🧱 ${snap.bricksCollected}</span>`;
+      statsMini.innerHTML = `<span>${uiIcon('spark')} 击毁 ${snap.kills}</span><span>${uiIcon('bolt')} 弹反 ${snap.parries}</span><span>${uiIcon('brick')} ${snap.bricksCollected}</span>`;
     }
 
     // Parry Button & Co-op Combine Button
@@ -1671,9 +1709,9 @@ export class GameApp {
       <div class="boss-cutin">
         <img src="${boss.portrait}" alt="${boss.name}" />
         <div>
-          <div style="font-size:12px;font-weight:900;color:#fde047;letter-spacing:1.5px;">⚠️ WARNING · 巨型可破坏积木 BOSS 降临</div>
+          <div style="font-size:12px;font-weight:900;color:#fde047;letter-spacing:1.5px;">${uiIcon('alert')} WARNING · 巨型可破坏积木 BOSS 降临</div>
           <div style="font-size:22px;font-weight:900;color:#fff;margin:2px 0;">${boss.name}</div>
-          <div style="font-size:12px;color:#fecaca;">💡 战术提示：${boss.tacticHint}</div>
+          <div style="font-size:12px;color:#fecaca;">战术提示：${boss.tacticHint}</div>
         </div>
       </div>
     `;
@@ -1727,7 +1765,7 @@ export class GameApp {
             </div>
             <div style="display:flex;justify-content:center;gap:12px;">
               <button class="brick-btn purple sm" id="rogue-reroll-btn" ${this._rerollUsedThisLevel ? 'disabled' : ''}>
-                🎲 自愿刷新神技（免费 1 次）
+                ${uiIcon('refresh')} 自愿刷新神技（免费 1 次）
               </button>
             </div>
           </div>
@@ -1776,8 +1814,8 @@ export class GameApp {
           <h2 style="font-size:22px;font-weight:900;">⏸ 战斗已暂停</h2>
           <p style="font-size:13px;color:#cbd5e1;">当前关卡：${this._currentStage?.name || ''}</p>
           <button class="brick-btn yellow lg" id="pause-resume">▶ 继续战斗</button>
-          <button class="brick-btn" id="pause-restart">🔄 重新挑战本关</button>
-          <button class="brick-btn slate" id="pause-exit">🗺️ 返回章节地图</button>
+          <button class="brick-btn" id="pause-restart">${uiIcon('refresh')} 重新挑战本关</button>
+          <button class="brick-btn slate" id="pause-exit">${uiIcon('map')} 返回章节地图</button>
         </div>
       </div>
     `;
@@ -1864,7 +1902,7 @@ export class GameApp {
       <div class="modal-backdrop">
         <div class="glass-panel" style="padding:26px;width:min(540px,94vw);text-align:center;">
           <div style="font-size:13px;font-weight:900;color:${res.victory ? '#fde047' : '#fca5a5'};letter-spacing:2px;">
-            ${res.victory ? '🏆 STAGE CLEAR · 闯关大捷' : '💥 战车受损 · 可磁吸重组'}
+            ${res.victory ? `${uiIcon('trophy')} STAGE CLEAR · 闯关大捷` : `${uiIcon('alert')} 战车受损 · 可磁吸重组`}
           </div>
           <h2 style="font-size:28px;font-weight:900;margin:4px 0 8px;">${res.stageName}</h2>
 
@@ -1897,32 +1935,32 @@ export class GameApp {
           <div style="display:flex;align-items:center;justify-content:center;gap:16px;padding:10px;border-radius:12px;background:rgba(250,204,21,0.12);border:1px solid rgba(250,204,21,0.35);margin-bottom:16px;font-weight:900;">
             ${this._isPracticeRun
               ? '<span style="color:#fde047;">抢先体验 · 本局不发放奖励，不计入通关进度</span>'
-              : `<span style="color:#fde047;" id="settle-coins">🧱 +${effectiveRes.coinsReward} 积木币</span>`}
-            ${effectiveRes.crystalsReward > 0 ? `<span style="color:#67e8f9;">💎 +${effectiveRes.crystalsReward} 水晶</span>` : ''}
-            ${effectiveRes.chestEarned ? `<span style="color:#86efac;">🎁 +1 ${CHESTS[effectiveRes.chestEarned].name}</span>` : ''}
+              : `<span style="color:#fde047;" id="settle-coins">${uiIcon('brick')} +${effectiveRes.coinsReward} 积木币</span>`}
+            ${effectiveRes.crystalsReward > 0 ? `<span style="color:#67e8f9;">${uiIcon('gem')} +${effectiveRes.crystalsReward} 水晶</span>` : ''}
+            ${effectiveRes.chestEarned ? `<span style="color:#86efac;">${uiIcon('chest')} +1 ${CHESTS[effectiveRes.chestEarned].name}</span>` : ''}
           </div>
 
           <div style="display:flex;flex-direction:column;gap:10px;">
             ${
               canRevive
-                ? `<button class="brick-btn green lg" id="settle-revive-btn">⚡ 原地磁吸满血重组复活（自愿福利·1次）</button>`
+                ? `<button class="brick-btn green lg" id="settle-revive-btn">${uiIcon('bolt')} 原地磁吸满血重组复活（自愿福利·1次）</button>`
                 : ''
             }
             ${
               effectiveRes.victory && effectiveRes.coinsReward > 0 && !this._doubledClaimed
-                ? `<button class="brick-btn purple" id="settle-double-btn">✨ 自愿双倍领取积木币 (+${effectiveRes.coinsReward})</button>`
+                ? `<button class="brick-btn purple" id="settle-double-btn">${uiIcon('spark')} 自愿双倍领取积木币 (+${effectiveRes.coinsReward})</button>`
                 : ''
             }
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-              <button class="brick-btn slate" id="settle-retry-btn">🔄 再玩一局</button>
+              <button class="brick-btn slate" id="settle-retry-btn">${uiIcon('refresh')} 再玩一局</button>
               ${
                 res.victory && nextStage && saveManager.isStageUnlocked(nextStage.id)
                   ? `<button class="brick-btn yellow" id="settle-next-btn">▶ 下一关 ${nextStage.name}</button>`
-                  : `<button class="brick-btn" id="settle-map-btn">🗺️ 返回章节地图</button>`
+                  : `<button class="brick-btn" id="settle-map-btn">${uiIcon('map')} 返回章节地图</button>`
               }
             </div>
-              <button class="brick-btn slate sm" id="settle-share-btn">📋 复制战报炫耀卡片${res.seed !== undefined ? ' · 挑战种子' : ''}</button>
-              <button class="brick-btn slate sm" id="settle-home-btn">🏠 返回积木大厅 / 开启宝箱</button>
+              <button class="brick-btn slate sm" id="settle-share-btn">${uiIcon('copy')} 复制战报炫耀卡片${res.seed !== undefined ? ' · 挑战种子' : ''}</button>
+              <button class="brick-btn slate sm" id="settle-home-btn">${uiIcon('home')} 返回积木大厅 / 开启宝箱</button>
             </div>
           </div>
         </div>
@@ -1955,7 +1993,7 @@ export class GameApp {
         saveManager.grantDoubleBonus(snapshot.coinsReward);
         audioManager.playFanfare('chest');
         const cEl = document.getElementById('settle-coins');
-        if (cEl) cEl.textContent = `🧱 +${snapshot.coinsReward * 2} 积木币 (已翻倍!)`;
+        if (cEl) cEl.innerHTML = `${uiIcon('brick')} +${snapshot.coinsReward * 2} 积木币 (已翻倍!)`;
         if (btnEl) {
           btnEl.disabled = true;
           btnEl.textContent = '✓ 已领取双倍奖励';
@@ -1993,25 +2031,25 @@ export class GameApp {
     modal.className = 'modal-backdrop';
     modal.innerHTML = `
       <div class="glass-panel" style="padding:24px;width:min(420px,92vw);display:flex;flex-direction:column;gap:14px;">
-        <h2 style="font-size:20px;font-weight:900;">⚙️ 游戏与音画设置</h2>
+        <h2 style="font-size:20px;font-weight:900;">${uiIcon('gear')} 游戏与音画设置</h2>
         <div>
-          <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px;"><span>🎵 背景音乐 (Lyria 3.5 BGM)</span><span id="set-bgm-v">${Math.round(s.bgmVolume * 100)}%</span></div>
+          <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px;"><span>${uiIcon('music')} 背景音乐 (Lyria 3.5 BGM)</span><span id="set-bgm-v">${Math.round(s.bgmVolume * 100)}%</span></div>
           <input type="range" min="0" max="100" value="${Math.round(s.bgmVolume * 100)}" id="set-bgm" style="width:100%;" />
         </div>
         <div>
-          <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px;"><span>🔊 ASMR 积木音效</span><span id="set-sfx-v">${Math.round(s.sfxVolume * 100)}%</span></div>
+          <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px;"><span>${uiIcon('volume')} ASMR 积木音效</span><span id="set-sfx-v">${Math.round(s.sfxVolume * 100)}%</span></div>
           <input type="range" min="0" max="100" value="${Math.round(s.sfxVolume * 100)}" id="set-sfx" style="width:100%;" />
         </div>
         <label style="display:flex;justify-content:space-between;align-items:center;font-size:14px;cursor:pointer;">
-          <span>🎯 默认开启自动开火</span>
+          <span>${uiIcon('target')} 默认开启自动开火</span>
           <input type="checkbox" id="set-auto" ${s.autoFire ? 'checked' : ''} />
         </label>
         <label style="display:flex;justify-content:space-between;align-items:center;font-size:14px;cursor:pointer;">
-          <span>💥 打击震屏与顿帧反馈</span>
+          <span>${uiIcon('bolt')} 打击震屏与顿帧反馈</span>
           <input type="checkbox" id="set-shake" ${s.screenShake ? 'checked' : ''} />
         </label>
         <label style="display:flex;justify-content:space-between;align-items:center;font-size:14px;cursor:pointer;">
-          <span>✨ 高清抗锯齿渲染</span>
+          <span>${uiIcon('spark')} 高清抗锯齿渲染</span>
           <input type="checkbox" id="set-hq" ${s.highGraphics ? 'checked' : ''} />
         </label>
         <button class="brick-btn yellow" id="set-close">保存并关闭</button>

@@ -70,13 +70,58 @@ class Batch {
   }
 }
 
+function makeRoadBump(createCanvas?: () => HTMLCanvasElement): T.CanvasTexture | null {
+  try {
+    const make =
+      createCanvas ??
+      (typeof document !== 'undefined' ? () => document.createElement('canvas') : undefined);
+    if (!make) return null;
+    const c = make();
+    c.width = c.height = 128;
+    const ctx = c.getContext('2d');
+    if (!ctx) return null;
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, 128, 128);
+    // Subtle molded tile seams + faint ABS micro-grain
+    ctx.fillStyle = '#686868';
+    for (let i = 0; i < 128; i += 32) {
+      ctx.fillRect(i, 0, 1, 128);
+      ctx.fillRect(0, i, 128, 1);
+    }
+    ctx.fillStyle = '#929292';
+    for (let i = 0; i < 128; i += 32) {
+      ctx.fillRect(i + 1, 0, 1, 128);
+      ctx.fillRect(0, i + 1, 128, 1);
+    }
+    let seed = 1337;
+    for (let j = 0; j < 260; j++) {
+      seed = (seed * 16807) % 2147483647;
+      const x = seed & 127;
+      seed = (seed * 16807) % 2147483647;
+      const y = seed & 127;
+      ctx.fillStyle = j & 1 ? '#8c8c8c' : '#747474';
+      ctx.fillRect(x, y, 2, 2);
+    }
+    const tex = new T.CanvasTexture(c);
+    tex.wrapS = T.RepeatWrapping;
+    tex.wrapT = T.RepeatWrapping;
+    tex.repeat.set(2, 2);
+    return tex;
+  } catch {
+    return null;
+  }
+}
+
 export class Track {
   readonly root = new T.Group();
   private sections: T.Group[] = [];
+  private finishArch = new T.Group();
   private box = new T.BoxGeometry();
   private disc = new T.CylinderGeometry(0.5, 0.5, 1, 12);
   private podium = new T.CylinderGeometry(0.5, 0.5, 1, 48);
-  private mat = new T.MeshStandardMaterial({ roughness: 0.48 });
+  private bumpMap: T.CanvasTexture | null;
+  private mat = new T.MeshStandardMaterial({ roughness: 0.36, metalness: 0.04, envMapIntensity: 0.55 });
+  private roadMat: T.MeshStandardMaterial;
   private lit = new T.MeshBasicMaterial();
   private props = new Batch(this.root, this.box, this.mat, 600);
   private studs = new Batch(this.root, this.disc, this.mat, 600);
@@ -89,15 +134,27 @@ export class Track {
   private readonly theme: ReturnType<typeof tourWorld>;
   private readonly pickupShadow: number;
 
-  constructor(readonly course?: number, readonly world?: number) {
+  constructor(readonly course?: number, readonly world?: number, createCanvas?: () => HTMLCanvasElement) {
+    this.bumpMap = makeRoadBump(createCanvas);
+    this.roadMat = new T.MeshStandardMaterial({
+      roughness: 0.78,
+      metalness: 0.01,
+      envMapIntensity: 0.28,
+      ...(this.bumpMap ? { bumpMap: this.bumpMap, bumpScale: 0.018 } : {}),
+    });
+    this.props.mesh.castShadow = this.props.mesh.receiveShadow = true;
+    this.studs.mesh.castShadow = this.studs.mesh.receiveShadow = true;
     this.theme = tourWorld(world);
-    this.pickupShadow = this.theme
-      ? paint.setHex(this.theme.road[1]).multiplyScalar(0.64).getHex()
-      : course === 2 ? 0x493456 : course === 1 ? 0x80c4dc : 0xc1a771;
+    const roadHex = this.theme?.road[1] ?? courses[course ?? 0].road[1];
+    const skyTint = this.theme?.sky[1] ?? [0x128ee6, 0x355cca, 0xd53f68][course ?? 0];
+    this.pickupShadow = paint.setHex(roadHex).multiplyScalar(0.68).lerp(new T.Color(skyTint), 0.18).getHex();
     for (let start = -12; start < LENGTH + 16; start += 30) this.section(start);
+    this.buildFinishArch();
+    this.root.add(this.finishArch);
     this.root.add(this.pad);
     // A finer mould for the close-up rim only. Keep the 12-sided stud mould on the road.
-    const stand = new Batch(this.pad, this.podium, this.mat, 8);
+    const stand = new Batch(this.pad, this.podium, this.roadMat, 8);
+    stand.mesh.receiveShadow = true;
     const accent = this.theme?.rail ?? [yellow, 0x28deff, 0xff671c][course ?? 0];
     const top = this.theme?.road[0] ?? [0xffec99, 0xc9f8ff, 0xffbd64][course ?? 0];
     stand.put(0, 0.095, 0, 6.35, 0.19, 6.35, navy);
@@ -108,6 +165,7 @@ export class Track {
     stand.put(0, 0.444, 0, 5.52, 0.018, 5.52, accent);
     stand.put(0, 0.453, 0, 5.35, 0.014, 5.35, top);
     const line = new Batch(this.pad, this.box, this.mat, 48);
+    line.mesh.receiveShadow = true;
     for (let j = 0; j < 48; j++) {
       const a = (j * Math.PI) / 24;
       const mark = j % 6 === 0;
@@ -124,13 +182,31 @@ export class Track {
     }
   }
 
+  private buildFinishArch() {
+    const boxes = new Batch(this.finishArch, this.box, this.mat, 60);
+    boxes.mesh.castShadow = boxes.mesh.receiveShadow = true;
+    const d = LENGTH;
+    for (const s of [-1, 1]) {
+      boxes.put(s * 6.3, 2.65, d, 0.7, 5.3, 0.7, navy);
+      for (let j = 0; j < 6; j++)
+        boxes.put(s * 6.3, 0.55 + j * 0.8, d, 0.78, 0.77, 0.78, j % 2 ? white : red);
+    }
+    for (let i = 0; i < 20; i++)
+      for (let j = 0; j < 2; j++)
+        boxes.put((i - 9.5) * 0.69, 5.35 + j * 0.68, d, 0.69, 0.68, 0.52, (i + j) % 2 ? white : navy);
+    boxes.put(0, 6.48, d, 14, 0.25, 0.75, yellow);
+    boxes.upload();
+  }
+
   private section(start: number) {
     const g = new T.Group();
     this.sections.push(g);
     this.root.add(g);
     g.userData.start = start;
-    const boxes = new Batch(g, this.box, this.mat, 620);
-    const dots = new Batch(g, this.disc, this.mat, 520);
+    const boxes = new Batch(g, this.box, this.roadMat, 620);
+    const dots = new Batch(g, this.disc, this.roadMat, 520);
+    boxes.mesh.receiveShadow = true;
+    dots.mesh.receiveShadow = true;
     const biome = this.course ?? 0;
     const road = this.theme?.road ?? courses[biome].road;
     const trim = this.theme?.castle[0] ?? [blue, 0x3041ac, 0x341e54][biome];
@@ -210,27 +286,17 @@ export class Track {
         for (let row = 0; row < 2; row++)
           for (let k = -7; k < 7; k++)
             boxes.put(k + 0.5, 0.029, d + 0.5 + row, 1, 0.05, 1, (row + k) % 2 ? navy : white);
-        if (d === LENGTH) {
-          for (const s of [-1, 1]) {
-            boxes.put(s * 6.3, 2.65, d, 0.7, 5.3, 0.7, navy);
-            for (let j = 0; j < 6; j++)
-              boxes.put(s * 6.3, 0.55 + j * 0.8, d, 0.78, 0.77, 0.78, j % 2 ? white : red);
-          }
-          for (let i = 0; i < 20; i++)
-            for (let j = 0; j < 2; j++)
-              boxes.put((i - 9.5) * 0.69, 5.35 + j * 0.68, d, 0.69, 0.68, 0.52, (i + j) % 2 ? white : navy);
-          boxes.put(0, 6.48, d, 14, 0.25, 0.75, yellow);
-        }
       }
     }
   }
 
-  update(run: RallyRun, time: number, showroom: boolean, reduced = false) {
+  update(run: RallyRun, time: number, showroom: boolean, reduced = false, podium = false) {
     if (!run.smashed) this.impactX = undefined;
     for (const g of this.sections) {
       const d = g.userData.start - run.d;
       g.visible = d > -48 && d < (showroom ? 28 : 74);
     }
+    this.finishArch.visible = !showroom && !podium && Math.abs(LENGTH - run.d) < 76;
     this.pad.visible = showroom;
     const b = this.props,
       c = this.studs,
@@ -248,22 +314,23 @@ export class Track {
         let x = item.x;
         if (run.magnet && kind === 'brick' && Math.abs(run.x - x) < 3.7 && d >= run.d)
           x += (run.x - x) * Math.max(0, 1 - (d - run.d) / 5);
-        x += roadX(d, this.course);
+        const worldX = x + roadX(d, this.course);
         if (kind === 'brick') {
-          this.gold(x, d, item.y, time);
+          this.gold(worldX, x, d, item.y, time);
         } else if (kind === 'barrier') {
           if (run.build) {
-            for (const side of [-1, 1]) b.put(x + side * 1.5, 0.6, d, 0.61, 1.18, 0.74, red);
+            for (const side of [-1, 1]) b.put(worldX + side * 1.5, 0.6, d, 0.61, 1.18, 0.74, red);
           }
-          b.put(x, 0.06, d, 2.78, 0.12, 1.3, 0xae8c71);
-          b.put(x, 0.29, d, 2.64, 0.4, 1.19, navy);
-          b.put(x, 0.83, d, 2.48, 0.92, 0.9, red);
+          b.put(worldX, 0.06, d, 2.78, 0.12, 1.3, 0xae8c71);
+          b.put(worldX, 0.29, d, 2.64, 0.4, 1.19, navy);
+          b.put(worldX, 0.83, d, 2.48, 0.92, 0.9, red);
           for (let i = -1; i < 2; i++) {
-            b.put(x + i * 0.8, 0.85, d - 0.463, 0.35, 0.91, 0.036, white, 0, -0.42);
-            c.put(x + i * 0.8, 1.37, d, 0.46, 0.18, 0.48, red);
+            b.put(worldX + i * 0.8, 0.85, d - 0.463, 0.35, 0.91, 0.036, white, 0, -0.42);
+            c.put(worldX + i * 0.8, 1.37, d, 0.46, 0.18, 0.48, red);
           }
-          for (const s of [-1, 1]) light.put(x + s * 1.15, 1.16, d - 0.48, 0.12, 0.2, 0.08, 0xffcf38);
-        } else this.boostGate(x, d, time, !!run.build);
+          const lamp = Math.sin(time * 8 + d) > 0 ? 0xffe45e : 0xff7b29;
+          for (const s of [-1, 1]) light.put(worldX + s * 1.15, 1.16, d - 0.48, 0.15, 0.22, 0.09, lamp);
+        } else this.boostGate(worldX, d, time, !!run.build);
       }
       for (let i = run.route.length; i < GATES.length; i++) {
         if (GATES[i] - run.d > 55) break;
@@ -283,16 +350,61 @@ export class Track {
   private landmarks(distance: number, time: number) {
     const world = this.world;
     if (world !== undefined && world !== 0 && world !== 1 && world !== 3) {
-      // Small drifting pieces at the shoulders keep the road and pickup trail clear.
-      const tint = world === 4 ? 0xffc0d4 : world === 6 ? 0xe5ff79 : this.theme!.mark;
-      const rise = world === 6 || world === 7;
+      // Signature animated ambience strictly off-road (|x - roadX| >= 8.8) for all tour worlds.
       const start = Math.floor(distance / 3);
       for (let i = start; i < start + 24; i++) {
         const d = i * 3;
         const u = (i * 0.618 + time * 0.23) % 1;
-        const x = roadX(d, this.course) + (i % 2 ? 1 : -1) * (9 + Math.sin(u * 6.28 + i));
-        const size = (world === 4 ? 0.27 : 0.17) * Math.sin(Math.PI * u);
-        this.gleam.put(x, (rise ? u : 1 - u) * 7, d, size, size * 0.6, size, tint, u * 7, u * 12);
+        const side = i % 2 ? 1 : -1;
+        const cx = roadX(d, this.course);
+        if (world === 2) {
+          // Amber Dunes: swirling golden sand motes rising and curling along the dune rim
+          const swirl = cx + side * (9.4 + 1.4 * Math.sin(u * 6.28 + i));
+          const s = 0.22 * Math.sin(Math.PI * u);
+          this.gleam.put(swirl, 0.5 + u * 5.2, d, s * 1.4, s * 0.65, s, i % 3 ? 0xffdf7e : 0xffb347, u * 5, u * 4);
+        } else if (world === 4) {
+          // Sakura Coast: fluttering two-tone petals + soft lantern halos
+          const px = cx + side * (9.1 + 1.7 * Math.sin(u * 6.28 + i));
+          const s = 0.28 * Math.sin(Math.PI * u);
+          this.gleam.put(px, (1 - u) * 7.5 + 0.4, d, s * 1.2, s * 0.35, s * 0.9, i % 2 ? 0xffc0d4 : 0xfff0f5, u * 7, u * 11);
+          if (i % 6 === 0) {
+            const sway = 0.14 * Math.sin(time * 2.2 + i);
+            this.gleam.put(cx + side * 9.8 + sway, 3.2, d, 0.36, 0.46, 0.36, 0xffd26a);
+          }
+        } else if (world === 5) {
+          // Polar Night: falling crisp ice crystals + sweeping polar radar beacon pulses
+          const ix = cx + side * (9.2 + Math.sin(u * 6.28 + i));
+          const s = 0.18 * Math.sin(Math.PI * u);
+          this.gleam.put(ix, (1 - u) * 8 + 0.5, d, s, s * 1.3, s, i % 3 ? 0xaaf7ff : 0xffffff, u * 6, u * 9);
+          if (i % 7 === 0) {
+            const a = time * 1.4 + i;
+            this.gleam.put(cx + side * 12.2 + Math.sin(a) * 1.8, 5.2, d, 0.28, 0.28, 2.2, i % 2 ? 0x45f5ff : 0xff62b2, a);
+          }
+        } else if (world === 6) {
+          // Emerald Rainforest: rising mist droplets + drifting warm fireflies
+          const gx = cx + side * (9.2 + 1.2 * Math.cos(u * 6.28 + i));
+          const s = 0.19 * Math.sin(Math.PI * u);
+          const firefly = i % 3 === 0;
+          this.gleam.put(gx, (firefly ? 2.2 + 2.4 * Math.sin(time * 1.8 + i) : u * 6.2), d, s, s, s, firefly ? 0xeeff66 : 0x74ffe0);
+        } else {
+          // Nebula Peak: orbiting star shards + pulsing plasma rocket plumes
+          const nx = cx + side * (9.6 + 1.6 * Math.sin(u * 6.28 + i));
+          const s = 0.2 * Math.sin(Math.PI * u);
+          this.gleam.put(nx, u * 7.8 + 0.5, d, s, s, s * 1.5, i % 3 ? 0x80faff : 0xea85ff, u * 8, u * 10);
+          if (i % 6 === 0) {
+            const p = 0.7 + 0.45 * Math.sin(time * 7 + i);
+            this.gleam.put(cx + side * 12.8, 1.4, d, 0.52 * p, 1.5 * p, 0.52 * p, i % 2 ? 0x49f5ff : 0xff72f4);
+          }
+        }
+      }
+      if (world === 2) {
+        // Oasis desert windmill vanes turning beside the track
+        for (let start = 0; start < LENGTH; start += SCENERY_SPAN) {
+          const at = start + 28;
+          if (at < distance - 16 || at > distance + 80) continue;
+          const sign = start % (2 * SCENERY_SPAN) ? -1 : 1;
+          this.pinwheel(roadX(at, this.course) - sign * 12.8, at, time * 0.85, sign);
+        }
       }
       return;
     }
@@ -387,14 +499,20 @@ export class Track {
     }
   }
 
-  private gold(x: number, d: number, height: number, time: number) {
-    // Oscillate without ever turning edge-on. The deeper amber lip stays distinct
-    // against the yellow launch strip, even at the far end of the pickup trail.
+  private gold(x: number, localX: number, d: number, height: number, time: number) {
+    // Oscillate without ever turning edge-on. Match the ground shadow tint to the surface
+    // underneath (sand, water, mine, or road) so pickups feel physically grounded.
     const phase = time * 3 - d * 0.58;
     const y = height + 0.84 + 0.115 * Math.sin(phase);
     const angle = Math.sin(phase * 0.72) * 0.6;
     if (!height) {
-      this.studs.put(x, 0.044, d, 1.25, 0.018, 0.74, this.pickupShadow);
+      let shadowTint = this.pickupShadow;
+      const gate = GATES.findIndex((v) => d >= v && d < v + BRIDGE.merge);
+      if (gate >= 0 && localX * -sideOfSpring(gate) > 0 && d - GATES[gate] >= 12) {
+        shadowTint =
+          this.course === undefined || gate === 0 ? 0xb87624 : gate === 1 ? 0x04749c : 0x5b3b96;
+      }
+      this.studs.put(x, 0.044, d, 1.25, 0.018, 0.74, shadowTint);
     }
     this.props.put(x, y, d, 1.09, 0.48, 0.61, 0xf47c00, angle);
     this.props.put(x, y + 0.063, d, 1.1, 0.3, 0.62, 0xffc400, angle);
@@ -427,6 +545,14 @@ export class Track {
     const pulse = Math.floor(time * 5) % 3;
     b.put(x, 0.052, d, 3.4, 0.11, 4.2, 0x024459);
     b.put(x, 0.11, d, 3.14, 0.038, 4.02, 0x00b477);
+    // Bright runway lead-in chevrons improve lane readability in bright & dark worlds.
+    for (let k = 0; k < 2; k++) {
+      const leadD = d - 3.0 - k * 1.45;
+      const lit = Math.floor(time * 6 - k) % 2 === 0 ? 0xf2fff6 : 0x57ffaa;
+      for (const s of [-1, 1]) {
+        glow.put(x + s * 0.56, 0.095, leadD, 1.18, 0.03, 0.28, lit, -s * 0.52);
+      }
+    }
     for (const s of [-1, 1]) {
       for (let j = 0; j < 3; j++) {
         glow.put(
@@ -635,6 +761,8 @@ export class Track {
     this.box.dispose();
     this.disc.dispose();
     this.podium.dispose();
+    this.bumpMap?.dispose();
+    this.roadMat.dispose();
     this.mat.dispose();
     this.lit.dispose();
   }

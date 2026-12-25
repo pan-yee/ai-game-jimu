@@ -1,6 +1,7 @@
 import { clamp, type RallyRun } from './RallyRun';
 import { podiumView } from './PodiumView';
-import { chassisNames } from './TourStages';
+import { chassisNames, starsFor } from './TourStages';
+import { cssHex, tourWorld } from './TourWorlds';
 import { carName } from './Workshop';
 
 const W = 960,
@@ -100,6 +101,9 @@ export function rallyPoster(
       poly('#205194', 0, 172 + i * 37, W, i * 37, W, 14 + i * 37, 0, 186 + i * 37);
     capture(c, canvas, run, podium);
 
+    const theme = tourWorld(run.stage?.world);
+    const accent = theme ? theme.color : gold;
+    const stripe = theme ? cssHex(theme.rail) : gold;
     // The paired marks and chequered edge echo the start and finish gantries.
     rect(navy, 0, 0, W, 100);
     poly('#174482', 331, 23, 537, 23, 522, 77, 316, 77);
@@ -112,17 +116,44 @@ export function rallyPoster(
     rect(gold, 350, 65, 27, 5);
     rect('#fff7b4', 354, 34, 6, 16);
     text('冲线战报', 396, 61, 29, white, 'left', 124, 0.1);
-    for (let i = 0; i < 3; i++) rect(i === 1 ? '#ff4950' : gold, 20 + i * 6, 34 + i * 15, 42 - i * 8, 8);
+    for (let i = 0; i < 3; i++) rect(i === 1 ? stripe : gold, 20 + i * 6, 34 + i * 15, 42 - i * 8, 8);
     text('疯狂', 63, 71, 55, white, 'left', 115, 0.17);
     text('造车', 174, 71, 55, gold, 'left', 115, 0.17);
     text(title, 912, 64, 34, white, 'right', 341);
-    rect(gold, 0, 98, 320, 7);
-    poly(gold, 320, 98, 352, 98, 343, 105, 320, 105);
+    rect(accent, 0, 98, 320, 7);
+    poly(accent, 320, 98, 352, 98, 343, 105, 320, 105);
     const fade = c.createLinearGradient(0, 544, 0, 724);
     fade.addColorStop(0, '#09193400');
     fade.addColorStop(0.74, '#091934df');
     fade.addColorStop(1, navy);
     rect(fade, 0, 544, W, 180);
+    // Clean earned achievement stamps in upper corners of the hero photo (no banned rank words).
+    const stamps: string[] = [];
+    if (run.boosts === 6) stamps.push('六门全过');
+    if (run.perfectCount === 3) stamps.push('完美三连');
+    if (run.tricks === 3) stamps.push('特技满贯');
+    if (run.wheels === 1) stamps.push('独轮奇迹');
+    stamps.slice(0, 2).forEach((label, idx) => {
+      const sy = 128 + idx * 54;
+      const sx = 32;
+      poly(idx === 0 ? gold : mint, sx, sy, sx + 178, sy, sx + 166, sy + 42, sx - 12, sy + 42);
+      text(label, sx + 82, sy + 30, 24, navy, 'center', 150, 0.1);
+    });
+    // Draw 3 crisp geometric stars on a translucent navy badge for contrast on every sky.
+    if (run.stage) {
+      const earned = starsFor(run.stage, run);
+      poly('#091934cc', 768, 122, 944, 122, 932, 182, 756, 182);
+      const starAt = (cx: number, cy: number, on: boolean) => {
+        const pts: number[] = [];
+        for (let k = 0; k < 10; k++) {
+          const r = k % 2 ? 9 : 21;
+          const a = -Math.PI / 2 + (k * Math.PI) / 5;
+          pts.push(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+        }
+        poly(on ? gold : '#3a5780', ...pts);
+      };
+      for (let i = 0; i < 3; i++) starAt(800 + i * 50, 152, i < earned);
+    }
     for (const x of [0, 1]) {
       const edge = x * W,
         step = x ? -1 : 1;
@@ -137,11 +168,11 @@ export function rallyPoster(
           y + 16,
         );
     }
-    rect(gold, 48, 612, 9, 53);
+    rect(accent, 48, 612, 9, 53);
     text(run.build ? carName(run.route) : '经典拼装车', 78, 656, 49, white, 'left', 375, 0.1);
     text((chassisNames[run.chassis] ?? '标准') + '底盘', 907, 653, 32, mint, 'right');
     poly('#16498c', 0, 714, W, 684, W, 902, 0, 944);
-    poly(gold, 0, 708, W, 678, W, 685, 0, 715);
+    poly(accent, 0, 708, W, 678, W, 685, 0, 715);
     for (let i = 0; i < 5; i++)
       poly(
         '#215798',

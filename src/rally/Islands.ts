@@ -46,6 +46,7 @@ function makeSea(length: number) {
         vec3 color = mix(vec3(.008,.66,.72), vec3(.012,.28,.73), depth);
         float bands = sin(.8 * p.y + .35 * p.x + drift * 1.7);
         color += vec3(.016,.066,.036) * smoothstep(.20,.38,bands);
+        float shimmer = exp(-abs(p.x) * 0.025) * 0.045;
         // Offset rows of short, softly lit glints, with a few bright tips.
         vec2 tile = vec2(.37 * p.x, .72 * p.y + drift * .32);
         tile.x += .61 * floor(tile.y);
@@ -64,15 +65,20 @@ function makeSea(length: number) {
           color += vec3(.32,.22,.51) * spark * (.42 + pulse);
         } else if (world >= 0. && world != 3.) {
           color = mix(shallow, deep, .15 + .65 * depth + .12 * bands);
+          color += vec3(.07, .11, .13) * shimmer;
           color = mix(color, vec3(.87,1.,1.), spark * (.18 + .76 * pulse));
         } else if (biome > 1.5) {
           float cracks = abs(sin(.56 * p.x + drift + .65 * bands) + .85 * cos(p.y * .68 - drift));
           color = mix(vec3(.79,.052,.014),vec3(1.,.35,.014),.46+.34*bands+.2*drift);
           color = mix(color,vec3(1.,.79,.19),1.-smoothstep(.04,.19,cracks));
           color = mix(color,vec3(.21,.039,.068),smoothstep(1.27,1.42,cracks));
+          color += vec3(.28,.09,.015) * exp(-max(0., abs(p.x) - 6.8) * 0.4);
         } else if (biome > .5) {
           color = mix(vec3(.033,.24,.69),vec3(.11,.77,.95),.86-.65*depth+.19*bands);
+          color += vec3(.06, .12, .14) * shimmer;
           color = mix(color,vec3(.84,.99,1.),spark*(.34+.66*pulse)+.2*smoothstep(.94,.98,bands));
+        } else {
+          color += vec3(.05, .11, .11) * shimmer;
         }
         gl_FragColor = vec4(color, 1.);
         #include <tonemapping_fragment>
@@ -761,7 +767,11 @@ class Scenery {
 /** One active course at a time. All worlds reuse the same moulds, lights and sea. */
 export class Islands {
   readonly root = new THREE.Group();
-  private readonly material = new THREE.MeshPhongMaterial({ shininess: 28, specular: 0x263545 });
+  private readonly material = new THREE.MeshStandardMaterial({
+    roughness: 0.66,
+    metalness: 0.03,
+    envMapIntensity: 0.38,
+  });
   private readonly lit = new THREE.MeshBasicMaterial();
   private readonly shapes = makeShapes();
   private readonly sections: THREE.Group[] = [];

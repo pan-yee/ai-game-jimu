@@ -227,7 +227,17 @@
   outline: 3px solid #fff;
   box-shadow:
     0 4px 0 #10274c,
-    inset 0 -4px 0 #f0a011;
+    inset 0 -4px 0 #f0a011,
+    0 0 14px #ffe44d99;
+  animation: rt-node-pulse 1.5s ease-in-out infinite alternate;
+}
+@keyframes rt-node-pulse {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.06);
+  }
 }
 .rt-lock {
   display: block;
@@ -522,6 +532,26 @@
   font: 900 33px/1.16 system-ui;
   color: #ad5000;
   letter-spacing: 0.08em;
+}
+.rt-star {
+  display: inline-block;
+  color: #c9b98c;
+}
+.rt-star.on {
+  color: #f39a00;
+  text-shadow: 0 2px 0 #7a3e00;
+  animation: rt-star-pop 0.42s cubic-bezier(0.22, 1.35, 0.35, 1) both;
+  animation-delay: calc(0.08s + var(--i, 0) * 0.14s);
+}
+@keyframes rt-star-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.25) rotate(-25deg);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
 }
 .rt-report {
   width: 100%;

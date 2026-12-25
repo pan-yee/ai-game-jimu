@@ -32,6 +32,7 @@ import {
 } from './BrickFactory';
 import { BrickParticlePool } from './BrickParticlePool';
 import { audioManager } from '../audio/AudioManager';
+import { createStudioEnv, type StudioEnv } from '../rally/StudioEnv';
 import { platformBridge } from '../systems/PlatformBridge';
 
 interface Projectile {
@@ -181,6 +182,7 @@ export class BattleEngine {
   private _scene: THREE.Scene;
   private _camera: THREE.PerspectiveCamera;
   private _particles: BrickParticlePool;
+  private _studioEnv: StudioEnv | null = null;
   private _biome!: BiomeVisualRefs;
 
   private _heroRig!: HeroTankRig;
@@ -382,7 +384,11 @@ export class BattleEngine {
     this._renderer.shadowMap.enabled = true;
     this._renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this._renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this._renderer.toneMappingExposure = 1.12;
+    this._renderer.toneMappingExposure = 1.08;
+    if (!opts.native) {
+      this._studioEnv = createStudioEnv(this._renderer);
+      if (this._studioEnv) this._scene.environment = this._studioEnv.texture;
+    }
 
     this._particles = new BrickParticlePool(this._scene, () => this._rand());
     this._setupScene();
@@ -3538,6 +3544,8 @@ export class BattleEngine {
       }
     });
     disposeObject3D(this._scene);
+    this._studioEnv?.dispose();
+    this._studioEnv = null;
     this._sharedBulletGeo.dispose();
     this._sharedEnemyOrbGeo.dispose();
     this._sharedRailGeo.dispose();

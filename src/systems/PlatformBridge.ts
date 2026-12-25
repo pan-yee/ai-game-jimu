@@ -196,6 +196,8 @@ class PlatformBridge {
       return;
     }
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      const activation = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation;
+      if (activation && !activation.hasBeenActive) return;
       const ms = style === 'heavy' ? 35 : style === 'medium' ? 18 : 8;
       try {
         navigator.vibrate(ms);

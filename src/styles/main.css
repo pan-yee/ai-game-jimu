@@ -299,6 +299,16 @@ body,
   flex: 1;
   min-height: 290px;
   position: relative;
+  border-radius: 14px;
+  background: radial-gradient(circle at 50% 48%, rgba(56, 189, 248, 0.22) 0%, rgba(30, 58, 110, 0.14) 44%, rgba(8, 15, 32, 0) 76%);
+}
+
+.ui-ico {
+  display: inline-block;
+  width: 1.05em;
+  height: 1.05em;
+  vertical-align: -0.16em;
+  flex-shrink: 0;
 }
 
 .turntable-hint {
@@ -427,14 +437,16 @@ body,
 
 .red-dot {
   position: absolute;
-  top: 8px;
-  right: 8px;
+  top: -6px;
+  right: -6px;
   background: #ef4444;
   color: #fff;
   font-size: 10px;
   font-weight: 900;
   padding: 2px 6px;
   border-radius: 999px;
+  border: 2px solid #0f1c38;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
 }
 
 /* ============================================================
