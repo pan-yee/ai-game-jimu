@@ -12,6 +12,7 @@ import { Wreckage } from './Wreckage';
 import { GhostCar } from './GhostCar';
 import type { GhostFrame } from './TimeTrial';
 import { LENGTH, clamp, RallyRun, Part, RunEvent } from './RallyRun';
+import { castleImpactShake } from './SmashFinale';
 import { saveManager } from '../systems/SaveManager';
 
 export interface NativeSurface {
@@ -110,7 +111,7 @@ export class RallyScene {
   private finishAge = 0;
   private finishSide = 1;
   private previewPart: Part | null = null;
-  private flecks = new T.InstancedMesh(new T.BoxGeometry(), new T.MeshLambertMaterial(), 130);
+  private flecks = new T.InstancedMesh(new T.BoxGeometry(), new T.MeshLambertMaterial(), 260);
   private chips: Chip[] = [];
   private snap = 0;
   private impact = 0;
@@ -249,18 +250,22 @@ export class RallyScene {
       if (run.crashed) toss(palette, 75, 7);
     } else if (type === 'smash') {
       this.finishSide = run.x > 0 ? -1 : 1;
-      this.impact = 0.19 + 0.045 * run.smashed + 0.035 * run.hits;
+      this.impact = castleImpactShake(run.smashed, run.hits);
       const gate = tourWorld(run.stage?.world)?.castle;
       if (allowWave) {
-        this.waves.spawn(cx, 0.3, cz, 0xffdf32, 9.5, 0.56);
-        this.waves.spawn(cx, 0.35, cz, gate?.[1] ?? 0x18f5ff, 6.8, 0.44);
+        this.waves.spawn(cx, 0.3, cz, 0xffdf32, 11.2, 0.62);
+        this.waves.spawn(cx, 0.38, cz, gate?.[1] ?? 0x18f5ff, 8.2, 0.5);
+        this.waves.spawn(cx, 0.45, cz, 0xff5346, 6.2, 0.42);
       }
-      if (!this.reduced)
+      if (!this.reduced) {
         toss(
-          [0xffec7d, 0xffffff, gate?.[0] ?? 0x149aff, gate?.[1] ?? 0xff7044, run.hits ? 0xff7135 : 0xffcc00],
-          24 + run.smashed * 14,
-          5 + run.smashed,
+          [0xffec7d, 0xffffff, 0xff5041, gate?.[0] ?? 0x149aff, gate?.[1] ?? 0xff7044, 0x50e298, 0xffcc00],
+          48 + run.smashed * 20,
+          6.4 + run.smashed * 1.15,
+          1.4,
+          1.35,
         );
+      }
     } else if (type === 'spring' || type === 'wide') {
       if (!run.build || run.route.length === 1) this.car.setPart(type);
       this.snap = 0.45;
@@ -291,7 +296,7 @@ export class RallyScene {
   private burst(run: RallyRun, colors: number[], count: number, energy: number, forward = 0, lift = 0.7) {
     const center = roadX(run.d, run.build?.course);
     const dx = roadX(run.d + 1, run.build?.course) - center;
-    for (let j = 0; j < count && this.chips.length < 130; j++) {
+    for (let j = 0; j < count && this.chips.length < 260; j++) {
       const a = Math.random() * Math.PI * 2;
       const v = energy * (0.4 + 0.6 * Math.random());
       this.chips.push({
@@ -537,13 +542,13 @@ export class RallyScene {
         this.portrait && run.wings
           ? clamp((run.offset - 5) / 11, 0, 1) * clamp((46 - run.offset) / 9, 0, 1)
           : 0;
-      // Ease out over the blast, then lower beside the car on its run to the line.
+      // Ease out over the dramatic 0.55s slow-mo blast, then lower beside the car on its run to the line.
       // A one-wheel finish gets a wider side view to reveal the lost wheels.
       const age = move && run.smashed ? run.smashAge : 0;
-      const impact = Math.sin(Math.PI * Math.min(1, age / 0.54)) * (0.62 + run.smashed * 0.2);
-      const reveal = 1 - Math.exp(-Math.max(0, age - 0.14) * 4.8);
+      const impact = Math.sin(Math.PI * Math.min(1, age / 0.55)) * (0.78 + run.smashed * 0.24);
+      const reveal = 1 - Math.exp(-Math.max(0, age - 0.16) * 4.5);
       const orbit = this.finishSide * reveal * (1.28 + run.hits * 0.66) * (this.portrait ? 0.68 : 1);
-      cam.fov += impact * 3.4 - reveal * 2;
+      cam.fov += impact * 4.2 - reveal * 2;
       const depth =
         (this.portrait ? clamp((5.28 + 0.8 * spread) / this.aspect, 9.25, 15.5) : 9.1) + impact * 0.95 - reveal * 0.8;
       const height = (this.portrait ? 6.85 : 5.3) + y * 0.43 - reveal * (1.25 + run.hits * 0.31);

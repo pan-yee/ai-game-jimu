@@ -1,11 +1,12 @@
 import { FIT, LENGTH, type RallyRun, type TrackItem } from './RallyRun';
 import { goalMet, stages, type TourStage } from './TourStages';
+import { isEn, PART_EN, TRICK_NAMES_EN } from './i18n';
 
 type Split = 'left' | 'right' | 'middle' | 'pass' | 'miss' | 'wait';
 type Gate = { open: TrackItem; a: TrackItem; b: TrackItem };
 const PACE = 0.55;
 const WINDOW = 1.25;
-const turn = (x: number) => (x < 0 ? '左转' : x > 0 ? '右转' : '中路');
+const turn = (x: number) => (isEn() ? (x < 0 ? 'Left' : x > 0 ? 'Right' : 'Center') : x < 0 ? '左转' : x > 0 ? '右转' : '中路');
 
 // Read the exact objects that RallyRun marks on crossing. Neither remaining
 // wheels nor the car's position after a long frame can identify a missed row.
@@ -109,45 +110,84 @@ export class DriverCoach {
 
   get hint(): string {
     const r = this.run;
+    const en = isEn();
     switch (this.prompt) {
       case 0:
+        if (en) {
+          const rec = this.stage ? PART_EN[0][this.stage.route[0] === 'S' ? 0 : 1].name : 'a part';
+          return `Tap ${rec} now for Perfect Mount!`;
+        }
         return this.stage ? `现在点${this.stage.tips[0]}，完美拼装` : '现在选零件，完美拼装';
       case 1:
+        if (en) {
+          const tName = r.part ? TRICK_NAMES_EN[r.part][r.currentTerrain] : 'Stunt';
+          return `Tap gold button for ${tName}!`;
+        }
         return `点金色键做${r.trickName}`;
       case 2:
       case 3:
-        return `第${this.cursor + 1}道绿门，点${turn(this.gates[this.cursor].open.x)}`;
+        return en
+          ? `Gate ${this.cursor + 1}: tap ${turn(this.gates[this.cursor].open.x)}`
+          : `第${this.cursor + 1}道绿门，点${turn(this.gates[this.cursor].open.x)}`;
       default:
         return this.guided && !r.over && r.waitingGate === 0 && !r.pending && r.fitDistance < FIT.end
-          ? '点一件零件继续'
+          ? en
+            ? 'Pick a part to keep rolling'
+            : '点一件零件继续'
           : '';
     }
   }
 
   get summary(): string {
     const r = this.run,
-      stage = this.stage;
+      stage = this.stage,
+      en = isEn();
     if (!r.over || !r.build || r.automatic) return '';
     const gap = stage ? this.goalGap(stage) : null;
     if (this.missed >= 0) {
       const x = this.gates[this.missed].open.x;
+      if (en) {
+        const action = this.late ? 'tap earlier for' : 'steer into';
+        return `${gap ? gap[0] + ' — ' : ''}Gate ${this.missed + 1}: ${action} ${turn(x)}`;
+      }
       const action = this.late ? '提前点' : '亮起就点';
       return `${gap ? gap[0] + '，' : ''}第${this.missed + 1}道绿门${action}${turn(x)}`;
     }
-    if (gap) return gap.join('，');
+    if (gap) return gap.join(en ? ' — ' : '，');
     if (!r.finished) return '';
-    if (r.tricks < 3) return `六门全过，再做${3 - r.tricks}次特技能多拿分`;
-    if (r.perfectCount < 3) return `还差${3 - r.perfectCount}次完美拼装，等指针进金区再选`;
-    return `六门全过，试试把用时压到${r.time.toFixed(2)}秒以内`;
+    if (r.tricks < 3)
+      return en
+        ? `All 6 gates cleared! Land ${3 - r.tricks} more stunt(s) for extra points`
+        : `六门全过，再做${3 - r.tricks}次特技能多拿分`;
+    if (r.perfectCount < 3)
+      return en
+        ? `${3 - r.perfectCount} Perfect Mount(s) left — tap in the gold zone`
+        : `还差${3 - r.perfectCount}次完美拼装，等指针进金区再选`;
+    return en
+      ? `All 6 gates cleared! Try beating ${r.time.toFixed(2)}s`
+      : `六门全过，试试把用时压到${r.time.toFixed(2)}秒以内`;
   }
 
   private goalGap(stage: TourStage): [string, string] | null {
     const r = this.run;
+    const en = isEn();
     const target = stage.targets.find((_, i) => !goalMet(stage, r, i));
     if (!target) return null;
     const n = target.value;
     switch (target.kind) {
       case 'time':
+        if (en) {
+          return [
+            r.finished ? `${(r.time - n).toFixed(2)}s over target` : `${Math.ceil(LENGTH - r.d)}m short`,
+            r.perfectCount < 3
+              ? 'Tap in gold zone for boost'
+              : r.tricks < 3
+                ? 'Use stunts for extra speed'
+                : r.chassis !== 1
+                  ? 'Try the Racer chassis'
+                  : 'Pick Turbo Jet on split 3',
+          ];
+        }
         return [
           r.finished ? `慢了${(r.time - n).toFixed(2)}秒` : `超时还差${Math.ceil(LENGTH - r.d)}米`,
           r.perfectCount < 3
@@ -162,25 +202,34 @@ export class DriverCoach {
         const wrong = [...r.route].findIndex((p, i) => p !== stage.route[i]);
         const matched = [...r.route].filter((p, i) => p === stage.route[i]).length;
         const i = wrong < 0 ? r.route.length : wrong;
+        if (en) {
+          const rec = PART_EN[i]?.[stage.route[i] === 'S' ? 0 : 1]?.name ?? 'recommended part';
+          return [`Need ${n - matched} more recommended part(s)`, `Pick ${rec} on split ${i + 1}`];
+        }
         return [`还差${n - matched}件推荐零件`, `第${i + 1}次选${stage.tips[i]}`];
       }
       case 'score':
-        return [`还差${n - r.score}分`, '用推荐零件做特技'];
+        return en ? [`Need ${n - r.score} more pts`, 'Land stunts with recommended parts'] : [`还差${n - r.score}分`, '用推荐零件做特技'];
       case 'tricks':
-        return [`还差${n - r.tricks}次特技`, '岔路上点金色键'];
+        return en ? [`Need ${n - r.tricks} more stunt(s)`, 'Tap gold button on splits'] : [`还差${n - r.tricks}次特技`, '岔路上点金色键'];
       case 'perfect':
-        return [`还差${n - r.perfectCount}次完美拼装`, '等指针进金区再选'];
+        return en ? [`Need ${n - r.perfectCount} Perfect Mount(s)`, 'Tap inside the gold zone'] : [`还差${n - r.perfectCount}次完美拼装`, '等指针进金区再选'];
       case 'bricks':
-        return [
-          `还差${n - r.bricks}块金砖`,
-          r.chassis !== 2 ? '试试寻宝底盘' : r.magnet ? '贴着金砖路线走' : '第三次选磁铁',
-        ];
+        return en
+          ? [
+              `Need ${n - r.bricks} more bricks`,
+              r.chassis !== 2 ? 'Try Treasure chassis' : r.magnet ? 'Follow brick lines' : 'Pick Magnet Core on split 3',
+            ]
+          : [
+              `还差${n - r.bricks}块金砖`,
+              r.chassis !== 2 ? '试试寻宝底盘' : r.magnet ? '贴着金砖路线走' : '第三次选磁铁',
+            ];
       case 'streak':
-        return [`连收还差${n - r.maxStreak}块`, '顺着金砖变道'];
+        return en ? [`Need ${n - r.maxStreak} more streak`, 'Follow the gold brick trails'] : [`连收还差${n - r.maxStreak}块`, '顺着金砖变道'];
       case 'boosts':
-        return [`还差${n - r.boosts}道绿门`, '看箭头提前变道'];
+        return en ? [`Need ${n - r.boosts} more green gates`, 'Steer early on arrows'] : [`还差${n - r.boosts}道绿门`, '看箭头提前变道'];
       case 'hits':
-        return [`多撞了${r.hits - n}次`, '看箭头提前变道'];
+        return en ? [`${r.hits - n} extra hit(s)`, 'Steer early for green gates'] : [`多撞了${r.hits - n}次`, '看箭头提前变道'];
       case 'finish':
         return null;
     }

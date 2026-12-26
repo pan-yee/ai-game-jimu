@@ -31,6 +31,7 @@ import { platformBridge, VoluntaryAdPlacement } from '../systems/PlatformBridge'
 import { audioManager } from '../audio/AudioManager';
 import { GarageTurntable } from '../engine/GarageTurntable';
 import { RallyGame } from '../rally/RallyGame';
+import { t as tr } from '../rally/i18n';
 import { BattleEngine } from '../engine/BattleEngine';
 
 type ScreenId =
@@ -2031,28 +2032,28 @@ export class GameApp {
     modal.className = 'modal-backdrop';
     modal.innerHTML = `
       <div class="glass-panel" style="padding:24px;width:min(420px,92vw);display:flex;flex-direction:column;gap:14px;">
-        <h2 style="font-size:20px;font-weight:900;">${uiIcon('gear')} 游戏与音画设置</h2>
+        <h2 style="font-size:20px;font-weight:900;">${uiIcon('gear')} ${tr('游戏与音画设置', 'Audio & Display Settings')}</h2>
         <div>
-          <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px;"><span>${uiIcon('music')} 背景音乐 (Lyria 3.5 BGM)</span><span id="set-bgm-v">${Math.round(s.bgmVolume * 100)}%</span></div>
+          <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px;"><span>${uiIcon('music')} ${tr('背景音乐 (Lyria 3.5 BGM)', 'Background Music (BGM)')}</span><span id="set-bgm-v">${Math.round(s.bgmVolume * 100)}%</span></div>
           <input type="range" min="0" max="100" value="${Math.round(s.bgmVolume * 100)}" id="set-bgm" style="width:100%;" />
         </div>
         <div>
-          <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px;"><span>${uiIcon('volume')} ASMR 积木音效</span><span id="set-sfx-v">${Math.round(s.sfxVolume * 100)}%</span></div>
+          <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px;"><span>${uiIcon('volume')} ${tr('ASMR 积木音效', 'ASMR Brick SFX')}</span><span id="set-sfx-v">${Math.round(s.sfxVolume * 100)}%</span></div>
           <input type="range" min="0" max="100" value="${Math.round(s.sfxVolume * 100)}" id="set-sfx" style="width:100%;" />
         </div>
         <label style="display:flex;justify-content:space-between;align-items:center;font-size:14px;cursor:pointer;">
-          <span>${uiIcon('target')} 默认开启自动开火</span>
+          <span>${uiIcon('target')} ${tr('默认开启自动开火', 'Auto-Fire Enabled')}</span>
           <input type="checkbox" id="set-auto" ${s.autoFire ? 'checked' : ''} />
         </label>
         <label style="display:flex;justify-content:space-between;align-items:center;font-size:14px;cursor:pointer;">
-          <span>${uiIcon('bolt')} 打击震屏与顿帧反馈</span>
+          <span>${uiIcon('bolt')} ${tr('打击震屏与顿帧反馈', 'Impact Screen Shake')}</span>
           <input type="checkbox" id="set-shake" ${s.screenShake ? 'checked' : ''} />
         </label>
         <label style="display:flex;justify-content:space-between;align-items:center;font-size:14px;cursor:pointer;">
-          <span>${uiIcon('spark')} 高清抗锯齿渲染</span>
+          <span>${uiIcon('spark')} ${tr('高清抗锯齿渲染', 'High Graphics & Shadows')}</span>
           <input type="checkbox" id="set-hq" ${s.highGraphics ? 'checked' : ''} />
         </label>
-        <button class="brick-btn yellow" id="set-close">保存并关闭</button>
+        <button class="brick-btn yellow" id="set-close">${tr('保存并关闭', 'Save & Close')}</button>
       </div>
     `;
     document.body.appendChild(modal);
@@ -2076,7 +2077,7 @@ export class GameApp {
       saveManager.save();
       this._settingsOpen = false;
       modal.remove();
-      this.showToast('设置已保存', 'green');
+      this.showToast(tr('设置已保存', 'Settings Saved'), 'green');
     });
   }
 

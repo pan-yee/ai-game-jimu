@@ -385,7 +385,7 @@ export class SaveManager {
     if (lv >= 10) return { ok: false, msg: '该晶体核心已达满级 (Lv.10)', cost: 0 };
     const cost = 15 + lv * 10;
     if (this.profile.crystals < cost) {
-      return { ok: false, msg: `能量水晶不足（需要 ${cost} 💎）`, cost };
+      return { ok: false, msg: `能量水晶不足（需要 ${cost} 水晶）`, cost };
     }
     this.profile.crystals -= cost;
     this.profile.crystalBoosts[kind] = lv + 1;
