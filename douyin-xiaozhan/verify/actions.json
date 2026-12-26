@@ -1,0 +1,53 @@
+{
+  "steps": [
+    {
+      "id": "feed-equip-spring",
+      "name": "Feed 单击装弹簧按钮，切换3D车体悬架并触发积木粒子",
+      "scene": "feed",
+      "canvas_point": { "x": 0.276, "y": 0.831 },
+      "gesture": { "type": "tap" },
+      "expect": {
+        "region_change": { "x": 0.15, "y": 0.22, "width": 0.7, "height": 0.72, "min_fraction": 0.03 }
+      }
+    },
+    {
+      "id": "detail-start-race",
+      "name": "详情页点击开始飞驰进入完整赛道竞速",
+      "scene": "detail",
+      "canvas_point": { "x": 0.35, "y": 0.783 },
+      "gesture": { "type": "tap" },
+      "expect": {
+        "region_change": { "x": 0.08, "y": 0.22, "width": 0.84, "height": 0.7, "min_fraction": 0.12 }
+      }
+    },
+    {
+      "id": "detail-race-advance",
+      "name": "详情页赛道持续推进验证实时行驶与渲染",
+      "scene": "detail",
+      "gesture": { "type": "wait", "duration_ms": 1200 },
+      "expect": {
+        "region_change": { "x": 0.1, "y": 0.25, "width": 0.8, "height": 0.65, "min_fraction": 0.04 }
+      }
+    },
+    {
+      "id": "detail-steer-or-choose",
+      "name": "详情页赛中点击左转/装配门按钮交互",
+      "scene": "detail",
+      "canvas_point": { "x": 0.22, "y": 0.86 },
+      "gesture": { "type": "tap" },
+      "expect": {
+        "region_change": { "x": 0.08, "y": 0.25, "width": 0.84, "height": 0.68, "min_fraction": 0.02 }
+      }
+    },
+    {
+      "id": "feed-return-dash",
+      "name": "返回 Feed 后单击试车冲刺按钮触发实时赛道试驾",
+      "scene": "feed-return",
+      "canvas_point": { "x": 0.724, "y": 0.831 },
+      "gesture": { "type": "tap" },
+      "expect": {
+        "region_change": { "x": 0.08, "y": 0.18, "width": 0.84, "height": 0.75, "min_fraction": 0.12 }
+      }
+    }
+  ]
+}
