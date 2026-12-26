@@ -1,6 +1,7 @@
 import { platformBridge } from '../systems/PlatformBridge';
 
 export type BgmTrackId = 'lobby' | 'battle' | 'boss';
+export type VoiceCueId = 'launch' | 'boss' | 'victory';
 
 const BGM_PATHS: Record<BgmTrackId, string> = {
   lobby: './audio/bgm_lobby.mp3',
@@ -8,24 +9,70 @@ const BGM_PATHS: Record<BgmTrackId, string> = {
   boss: './audio/bgm_boss.mp3',
 };
 
+const VOICE_PATHS: Record<VoiceCueId, string> = {
+  launch: './audio/vo_launch.mp3',
+  boss: './audio/vo_boss.mp3',
+  victory: './audio/vo_victory.mp3',
+};
+
+function createToyStudioImpulse(ctx: AudioContext): AudioBuffer | null {
+  if (typeof ctx.createBuffer !== 'function') return null;
+  const sr = ctx.sampleRate || 44100;
+  const len = Math.floor(sr * 0.95);
+  const ir = ctx.createBuffer(2, len, sr);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = ir.getChannelData(ch);
+    let lp = 0;
+    for (let i = 0; i < len; i++) {
+      const t = i / len;
+      const env = Math.pow(1 - t, 2.85);
+      const early = (i === Math.floor(sr * (0.014 + ch * 0.004)) || i === Math.floor(sr * (0.032 + ch * 0.005))) ? 0.3 : 0;
+      const n = (Math.random() * 2 - 1) * env;
+      lp += 0.32 * (n - lp);
+      d[i] = (lp * 0.72 + early) * 0.6;
+    }
+  }
+  return ir;
+}
+
 // A single second of motor and rolling noise, shared by every run. Integer
 // cycles make the motor loop cleanly, even when its pitch changes on a jump.
 function makeRallyMix(ctx: AudioContext, volume: number) {
   const output = ctx.createGain();
   output.gain.value = volume;
-  // Feature-detect DynamicsCompressor so mock AudioContexts in tests connect straight to destination.
+  // Feature-detect DynamicsCompressor & ConvolverNode so mock AudioContexts in tests connect cleanly.
   let compressor: DynamicsCompressorNode | undefined;
-  if (typeof ctx.createDynamicsCompressor === 'function') {
-    compressor = ctx.createDynamicsCompressor();
-    compressor.threshold.value = -10;
-    compressor.knee.value = 12;
-    compressor.ratio.value = 6;
-    compressor.attack.value = 0.004;
-    compressor.release.value = 0.14;
-    output.connect(compressor);
-    compressor.connect(ctx.destination);
-  } else {
-    output.connect(ctx.destination);
+  let reverb: ConvolverNode | undefined;
+  let reverbSend: GainNode | undefined;
+  const master = typeof ctx.createDynamicsCompressor === 'function'
+    ? (() => {
+        compressor = ctx.createDynamicsCompressor();
+        compressor.threshold.value = -10;
+        compressor.knee.value = 12;
+        compressor.ratio.value = 6;
+        compressor.attack.value = 0.004;
+        compressor.release.value = 0.14;
+        compressor.connect(ctx.destination);
+        return compressor;
+      })()
+    : ctx.destination;
+  output.connect(master);
+  if (typeof ctx.createConvolver === 'function') {
+    try {
+      const ir = createToyStudioImpulse(ctx);
+      if (ir) {
+        reverb = ctx.createConvolver();
+        reverb.buffer = ir;
+        reverbSend = ctx.createGain();
+        reverbSend.gain.value = 0.18;
+        output.connect(reverbSend);
+        reverbSend.connect(reverb);
+        reverb.connect(master);
+      }
+    } catch {
+      reverb = undefined;
+      reverbSend = undefined;
+    }
   }
   const rate = 16000;
   const motor = ctx.createBuffer(1, rate, rate);
@@ -43,7 +90,7 @@ function makeRallyMix(ctx: AudioContext, volume: number) {
     low += 0.08 * (high - low);
     noise[i] = (high - low) * Math.min(1, i / 80, (rate - 1 - i) / 80);
   }
-  return { output, compressor, motor, road };
+  return { output, compressor, reverb, reverbSend, motor, road };
 }
 
 function startLoop(ctx: AudioContext, buffer: AudioBuffer, output: GainNode) {
@@ -83,6 +130,9 @@ export class AudioManager {
   private _lowHpMode = false;
   private _duckFactor = 1;
   private _duckTimer?: ReturnType<typeof setTimeout>;
+  private _voiceElements: Partial<Record<VoiceCueId, HTMLAudioElement>> = {};
+  private _activeVoice: HTMLAudioElement | null = null;
+  private _lastVoiceMs = 0;
 
   // Mini-games play their music through the SDK, but use the same synthesizer
   // for the click, pickup pitch chain, suspension, boost and finish effects.
@@ -90,10 +140,39 @@ export class AudioManager {
     if (context !== this._ctx) {
       this.stopDrive();
       this._rallyMix?.output.disconnect();
+      this._rallyMix?.reverbSend?.disconnect();
+      this._rallyMix?.reverb?.disconnect();
       this._rallyMix?.compressor?.disconnect();
       this._rallyMix = undefined;
     }
     this._ctx = context;
+  }
+
+  /** Play Gemini 3.8 Flash TTS highlight Chinese voiceover with automatic BGM ducking. */
+  public playVoice(cue: VoiceCueId): void {
+    if (this._sfxVolume <= 0.001 || this.rewardPaused || typeof Audio === 'undefined') return;
+    const nowMs = Date.now();
+    if (cue === 'launch' && nowMs - this._lastVoiceMs < 2800) return;
+    this._lastVoiceMs = nowMs;
+    this.duckBgm(2200, 0.28);
+    try {
+      let el = this._voiceElements[cue];
+      if (!el) {
+        el = new Audio(VOICE_PATHS[cue]);
+        el.preload = 'auto';
+        this._voiceElements[cue] = el;
+      }
+      if (this._activeVoice && this._activeVoice !== el && !this._activeVoice.paused) {
+        this._activeVoice.pause();
+        this._activeVoice.currentTime = 0;
+      }
+      el.volume = Math.min(1, this._sfxVolume * 1.18);
+      el.currentTime = 0;
+      this._activeVoice = el;
+      el.play().catch(() => {});
+    } catch {
+      // ignore on headless / mini-game environments without HTMLAudioElement
+    }
   }
 
   private _sfxDest(ctx: AudioContext): AudioNode {
@@ -559,7 +638,7 @@ export class AudioManager {
     gain.gain.setValueAtTime(0.32 * this._sfxVolume, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this._sfxDest(ctx));
     osc.start(now);
     osc.stop(now + 0.06);
     platformBridge.vibrate('light');
@@ -578,7 +657,7 @@ export class AudioManager {
     gain.gain.setValueAtTime((heavy ? 0.22 : 0.14) * this._sfxVolume, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.18 : 0.12));
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this._sfxDest(ctx));
     osc.start(now);
     osc.stop(now + 0.19);
   }
@@ -596,7 +675,7 @@ export class AudioManager {
     gain.gain.setValueAtTime(0.16 * this._sfxVolume, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this._sfxDest(ctx));
     osc.start(now);
     osc.stop(now + 0.18);
   }
@@ -614,7 +693,7 @@ export class AudioManager {
     gain.gain.setValueAtTime(0.24 * this._sfxVolume, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this._sfxDest(ctx));
     osc.start(now);
     osc.stop(now + 0.24);
   }
@@ -655,12 +734,13 @@ export class AudioManager {
     pGain.gain.setValueAtTime((scale === 'boss' ? 0.42 : scale === 'medium' ? 0.26 : 0.18) * this._sfxVolume, now);
     pGain.gain.exponentialRampToValueAtTime(0.001, now + (scale === 'boss' ? 0.45 : 0.2));
     punch.connect(pGain);
-    pGain.connect(ctx.destination);
+    pGain.connect(this._sfxDest(ctx));
     punch.start(now);
     punch.stop(now + 0.46);
 
     // ASMR plastic clatter bursts (3~7 micro clicks)
     const clicks = scale === 'boss' ? 8 : scale === 'medium' ? 4 : 2;
+    const dest = this._sfxDest(ctx);
     for (let i = 0; i < clicks; i++) {
       const t = now + i * 0.028 + Math.random() * 0.015;
       const osc = ctx.createOscillator();
@@ -672,7 +752,7 @@ export class AudioManager {
       g.gain.setValueAtTime(0.15 * this._sfxVolume, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.036);
       osc.connect(g);
-      g.connect(ctx.destination);
+      g.connect(dest);
       osc.start(t);
       osc.stop(t + 0.04);
     }
@@ -693,7 +773,7 @@ export class AudioManager {
     g.gain.setValueAtTime(0.26 * this._sfxVolume, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
     osc.connect(g);
-    g.connect(ctx.destination);
+    g.connect(this._sfxDest(ctx));
     osc.start(now);
     osc.stop(now + 0.27);
   }
@@ -712,15 +792,17 @@ export class AudioManager {
     g.gain.setValueAtTime(0.24 * this._sfxVolume, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
     osc.connect(g);
-    g.connect(ctx.destination);
+    g.connect(this._sfxDest(ctx));
     osc.start(now);
     osc.stop(now + 0.27);
   }
 
   /** 10. Boss alarm & part shatter */
   public playBossAlarm(): void {
+    this.playVoice('boss');
     const ctx = this.ctx;
     if (!ctx) return;
+    const dest = this._sfxDest(ctx);
     const now = ctx.currentTime;
     for (let i = 0; i < 2; i++) {
       const t = now + i * 0.28;
@@ -732,7 +814,7 @@ export class AudioManager {
       g.gain.setValueAtTime(0.2 * this._sfxVolume, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
       osc.connect(g);
-      g.connect(ctx.destination);
+      g.connect(dest);
       osc.start(t);
       osc.stop(t + 0.25);
     }
@@ -740,6 +822,7 @@ export class AudioManager {
 
   /** 11. Level-Up / Evolution / Legendary Chest F-major fanfare */
   public playFanfare(kind: 'levelup' | 'evolution' | 'chest' | 'victory'): void {
+    if (kind === 'victory') this.playVoice('victory');
     const ctx = this.ctx;
     if (!ctx) return;
     this.duckBgm(850, 0.35);
@@ -778,7 +861,7 @@ export class AudioManager {
     g.gain.setValueAtTime(0.14 * this._sfxVolume, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.035);
     osc.connect(g);
-    g.connect(ctx.destination);
+    g.connect(this._sfxDest(ctx));
     osc.start(now);
     osc.stop(now + 0.04);
   }

@@ -399,6 +399,7 @@ export class BattleEngine {
     }
 
     audioManager.playBgm('battle');
+    audioManager.playVoice('launch');
     this._startWave(0);
     if (!this._native) {
       this._lastTimeMs = performance.now();

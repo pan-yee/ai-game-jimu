@@ -78,6 +78,11 @@ export function writeMiniPackage(target, outDir, options = {}) {
     const file = 'audio/bgm_' + track + '.mp3';
     fs.copyFileSync(path.join(publicDir, file), path.join(outDir, file));
   }
+  for (const vo of ['launch','boss','victory']) {
+    const file = 'audio/vo_' + vo + '.mp3';
+    const src = path.join(publicDir, file);
+    if (fs.existsSync(src)) fs.copyFileSync(src, path.join(outDir, file));
+  }
   fs.copyFileSync(path.join(root, 'platform', 'PlatformManager.js'), path.join(outDir, 'PlatformManager.js'));
 
   const sdkGlobal = target === 'wechat' ? 'wx' : target === 'douyin' ? 'tt' : 'xhs';

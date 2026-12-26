@@ -853,6 +853,7 @@ export class RallyGame {
     bridge.notifyGameplayStart();
     sound.playBgm('battle');
     sound.playGarageSnap();
+    sound.playVoice('launch');
   }
 
   private say(text: string, duration = 1.1) {
