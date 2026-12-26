@@ -564,6 +564,34 @@ export function startMiniRally(pm: Platform) {
         pm.vibrateShort();
         fx(() => sound.playBrickExplosion('small'));
         break;
+      case 'nitroStart':
+        say('氮气冲刺！', 0.9);
+        fx(() => sound.playNitroIgnite());
+        break;
+      case 'nitroSmash':
+        say('冲撞破障 +8 金砖！', 1.0);
+        fx(() => sound.playTakedown());
+        pm.vibrateShort();
+        break;
+      case 'nearMiss':
+        say('擦身漂移 +氮气！', 0.85);
+        fx(() => sound.playNearMiss());
+        break;
+      case 'missileFire':
+        fx(() => sound.playMissileLaunch());
+        break;
+      case 'missileHit':
+        say('导弹爆破！', 0.9);
+        fx(() => sound.playBrickExplosion('medium'));
+        break;
+      case 'takedown':
+        say('击毁对手 +15 金砖！', 1.1);
+        fx(() => sound.playTakedown());
+        pm.vibrateShort();
+        break;
+      case 'manualJump':
+        fx(() => sound.playSpringBoing());
+        break;
     }
   }
   function start() {

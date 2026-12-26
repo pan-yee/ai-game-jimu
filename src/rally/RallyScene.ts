@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { STOCK } from './Workshop';
-import { makeSky, Shockwaves, Slipstream } from './RallyEffects';
+import { CombatVisuals, makeSky, Shockwaves, Slipstream } from './RallyEffects';
 import { createStudioEnv, type StudioEnv } from './StudioEnv';
 import { RallyCar } from './RallyCar';
 import { Islands } from './Islands';
@@ -98,6 +98,7 @@ export class RallyScene {
   private sky = makeSky();
   private wind = new Slipstream();
   private waves = new Shockwaves();
+  private combat = new CombatVisuals();
   private key = new T.DirectionalLight(0xfff3de, 1.68);
   private rim = new T.DirectionalLight(0xeefbff, 0.65);
   private perfTier = 2;
@@ -105,6 +106,8 @@ export class RallyScene {
   private perfHold = 0;
   private landing = 0;
   private rush = 0;
+  private nitroRush = 0;
+  private brakeDip = 0;
   private follow = 0;
   private lean = 0;
   private reduced = false;
@@ -176,6 +179,7 @@ export class RallyScene {
       this.sky,
       this.wind.group,
       this.waves.mesh,
+      this.combat.root,
       this.ghost.root,
       this.debris.root,
       this.islands.root,
@@ -232,7 +236,7 @@ export class RallyScene {
     this.debris.reset();
     this.rival = null;
     this.angle = this.dust = this.snap = this.impact = 0;
-    this.rush = this.follow = this.lean = this.landing = this.finishAge = 0;
+    this.rush = this.nitroRush = this.brakeDip = this.follow = this.lean = this.landing = this.finishAge = 0;
     this.car.setPart(null);
     this.car.update(0.45, 0, 0, 0, 0);
   }
@@ -290,8 +294,52 @@ export class RallyScene {
     } else if (type === 'boost') {
       if (allowWave) this.waves.spawn(cx, run.air + 1.1, cz, 0x3effa8, 4.0, 0.36, Math.PI / 2);
       toss([0x11ffff, 0xffffff], 17, 3);
+    } else if (type === 'nitroStart') {
+      if (allowWave) this.waves.spawn(cx, run.air + 0.9, cz + 1.4, 0x1ef5ff, 4.8, 0.36, Math.PI / 2);
+      toss([0x1ef5ff, 0xffe438, 0xff7b1c], 22, 4.2);
+    } else if (type === 'nitroSmash' || type === 'missileHit') {
+      const b = run.lastCombatBurst;
+      const bx = b ? roadX(b.d, run.build?.course) + b.x : cx;
+      const bz = b ? -b.d : cz;
+      if (allowWave) {
+        this.waves.spawn(bx, 0.55, bz, 0xff9f24, 6.2, 0.42);
+        this.waves.spawn(bx, 0.65, bz, 0xffe857, 4.2, 0.34);
+      }
+      this.burstAt(bx, b?.y ?? 0.9, bz, [0xff3b30, 0xfff8e6, 0xffcc11, 0xff781c], 36, 6.6);
+      this.impact = Math.max(this.impact, 0.24);
+    } else if (type === 'takedown') {
+      const b = run.lastCombatBurst;
+      const bx = b ? roadX(b.d, run.build?.course) + b.x : cx;
+      const bz = b ? -b.d : cz;
+      if (allowWave) {
+        this.waves.spawn(bx, 0.55, bz, 0x22f5ff, 8.2, 0.52);
+        this.waves.spawn(bx, 0.65, bz, 0xffe033, 5.8, 0.42);
+      }
+      this.burstAt(bx, b?.y ?? 1.0, bz, [b?.color ?? 0xff6b1a, 0xffe033, 0xffffff, 0x18f5ff], 48, 7.6);
+      this.impact = Math.max(this.impact, 0.32);
+    } else if (type === 'missileFire') {
+      toss([0xff9224, 0xfff6a6], 12, 2.8, 1.4, 0.95);
+    } else if (type === 'nearMiss') {
+      if (allowWave) this.waves.spawn(cx, 0.35, cz, 0x3efbff, 3.6, 0.3);
+      toss([0x3efbff, 0xffffff, 0xffe44d], 14, 3.2);
+    } else if (type === 'manualJump') {
+      if (allowWave) this.waves.spawn(cx, 0.2, cz, 0xffda22, 4.2, 0.34);
+      toss([0xffd822, 0xffffff], 18, 3.6);
     }
     if (type === 'land') this.landing = 0.35;
+  }
+  private burstAt(wx: number, wy: number, wz: number, colors: number[], count: number, energy: number) {
+    for (let j = 0; j < count && this.chips.length < 260; j++) {
+      const a = Math.random() * Math.PI * 2;
+      const v = energy * (0.45 + 0.55 * Math.random());
+      this.chips.push({
+        pos: new T.Vector3(wx + Math.cos(a) * 0.7, wy + Math.random() * 0.6, wz + Math.sin(a) * 0.7),
+        v: new T.Vector3(Math.cos(a) * v, v * (0.9 + Math.random()), Math.sin(a) * v),
+        color: new T.Color(colors[j % colors.length]),
+        life: energy * 0.11 + 0.28,
+        size: 0.14 + energy * 0.025,
+      });
+    }
   }
   private burst(run: RallyRun, colors: number[], count: number, energy: number, forward = 0, lift = 0.7) {
     const center = roadX(run.d, run.build?.course);
@@ -319,11 +367,13 @@ export class RallyScene {
   private particles(run: RallyRun, dt: number, lobby = false) {
     this.debris.update(dt);
     this.waves.update(dt);
-    if (!lobby && (run.onSand || run.boost > 0 || run.turbine) && !run.over) {
+    if (!lobby && (run.onSand || run.boost > 0 || run.nitroActive || run.turbine) && !run.over) {
       this.dust += dt;
-      if (this.dust > 0.04) {
+      if (this.dust > (run.nitroActive ? 0.025 : 0.04)) {
         this.dust = 0;
-        const colors = run.boost
+        const colors = run.nitroActive
+          ? [0x18f5ff, 0xffe438, 0xff6b1a]
+          : run.boost
           ? [0x42ffdf, 0xf9ffff]
           : run.turbine
             ? [0xff5623, 0xffef33]
@@ -439,6 +489,8 @@ export class RallyScene {
     this.landing = Math.max(0, this.landing - dt);
     const sink = move ? Math.sin(this.landing * 17) * this.landing * 0.85 : 0;
     this.rush += ((run.boost ? 1 : 0) - this.rush) * (1 - Math.exp(-dt * 9));
+    this.nitroRush += ((run.nitroActive ? 1 : 0) - this.nitroRush) * (1 - Math.exp(-dt * 8));
+    this.brakeDip += ((run.braking ? 1 : 0) - this.brakeDip) * (1 - Math.exp(-dt * 9));
     this.follow += (x - this.follow) * (1 - Math.exp(-dt * 12));
     this.lean += (run.yaw - this.lean) * (1 - Math.exp(-dt * 7));
     const car = this.car.root;
@@ -486,11 +538,17 @@ export class RallyScene {
     const roll = y > 0 && run.currentTerrain > 0 ? spin : 0;
     this.car.update(dt, run.over ? 0 : run.speed, clamp(run.yaw - drift, -1, 1), y, t);
     car.position.set(x + center, lobby ? 0.47 : y + 0.045, -d);
+    const jumpPitch =
+      run.jumpTimer > 0
+        ? (run.jumpTimer / 0.65 - 0.5) * 0.45
+        : y > 0
+          ? (27.5 - run.offset) * 0.039 + flip
+          : -this.brakeDip * 0.055;
     car.rotation.set(
-      y > 0 ? (27.5 - run.offset) * 0.039 + flip : 0,
+      jumpPitch,
       lobby
         ? this.angle + (this.reduced ? 0 : 0.115 * Math.sin(t * 0.56))
-        : heading - run.yaw * 0.32 + drift * 0.93,
+        : heading - run.yaw * 0.34 + drift * 0.93,
       kick * 0.04 + roll + drift * 0.09,
       'YXZ',
     );
@@ -501,6 +559,7 @@ export class RallyScene {
       car.position.y += 1.12;
     }
     this.shadows(run, lobby);
+    this.combat.update(run, car, t, lobby, podium);
     this.wind.update(run, t, dt, !lobby && !this.reduced && this.quality, this.car.exhaustMount);
     if (podium) {
       this.finishAge += dt;
@@ -535,7 +594,7 @@ export class RallyScene {
       if (cam.view?.enabled) cam.clearViewOffset();
       cam.fov =
         (this.portrait ? clamp(40 / this.aspect, 55, 70) : 49) +
-        (this.reduced ? 0 : this.rush * 5.2) -
+        (this.reduced ? 0 : this.rush * 5.2 + this.nitroRush * 10.5 - this.brakeDip * 2.5) -
         kick * 2.6;
       // Pull back before the wings unfold, keeping both tips inside a narrow screen.
       const spread =
@@ -550,7 +609,11 @@ export class RallyScene {
       const orbit = this.finishSide * reveal * (1.28 + run.hits * 0.66) * (this.portrait ? 0.68 : 1);
       cam.fov += impact * 4.2 - reveal * 2;
       const depth =
-        (this.portrait ? clamp((5.28 + 0.8 * spread) / this.aspect, 9.25, 15.5) : 9.1) + impact * 0.95 - reveal * 0.8;
+        (this.portrait ? clamp((5.28 + 0.8 * spread) / this.aspect, 9.25, 15.5) : 9.1) +
+        (this.reduced ? 0 : this.nitroRush * 0.9 - this.brakeDip * 0.35) +
+        impact * 0.95 -
+        reveal * 0.8;
+      const nitroRumble = move && run.nitroActive ? 0.045 : 0;
       const height = (this.portrait ? 6.85 : 5.3) + y * 0.43 - reveal * (1.25 + run.hits * 0.31);
       const lead = this.portrait ? x : 0.72 * x + 0.28 * this.follow;
       const slope = (roadX(d + 13, run.build?.course) - roadX(d - 4, run.build?.course)) / 17;
@@ -558,8 +621,9 @@ export class RallyScene {
         center -
           slope * depth +
           lead * (this.portrait ? 0.89 + 0.09 * spread : 0.68) +
-          Math.sin(t * 74) * shake + orbit,
-        height + Math.sin(t * 54) * shake + sink,
+          Math.sin(t * 74) * (shake + nitroRumble) +
+          orbit,
+        height + Math.sin(t * 54) * (shake + nitroRumble) + sink,
         -d + depth,
       );
       // Keep the horizon stable. Moving the aim point independently lets the car
@@ -587,6 +651,7 @@ export class RallyScene {
     this.contacts.dispose();
     this.wind.dispose();
     this.waves.dispose();
+    this.combat.dispose();
     this.studioEnv?.dispose();
     this.key.shadow.map?.dispose();
     this.shadow.material.map?.dispose();

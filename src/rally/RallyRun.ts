@@ -16,8 +16,31 @@ export type RunEvent =
   | 'bank'
   | 'trick'
   | 'trickLand'
-  | 'smash';
+  | 'smash'
+  | 'nitroStart'
+  | 'nitroSmash'
+  | 'nearMiss'
+  | 'missileFire'
+  | 'missileHit'
+  | 'takedown'
+  | 'manualJump';
 export const LENGTH = 366;
+export const NITRO_MAX = 100;
+export const NITRO_START = 45;
+export const NITRO_DRAIN_PER_SEC = 28;
+export const NITRO_SPEED_MULT = 1.48;
+export const BRAKE_SPEED_MULT = 0.56;
+export const NITRO_BRICK_GAIN = 4;
+export const NITRO_BOOST_GAIN = 22;
+export const NITRO_GATE_GAIN = 18;
+export const NITRO_NEAR_MISS_GAIN = 16;
+export const NITRO_SMASH_BRICKS = 8;
+export const TAKEDOWN_BRICKS = 15;
+export const JUMP_DURATION = 0.65;
+export const JUMP_COOLDOWN = 3.5;
+export const JUMP_COOLDOWN_SPRING = 2.8;
+export const MISSILE_COOLDOWN = 4.5;
+export const MISSILE_COOLDOWN_ROCKET = 3.6;
 export const GATES = [32, 146, 260];
 // The marker traverses the strip as the car approaches the automatic stopping point.
 export const FIT = { approach: 26, begin: 15, end: 8, stop: 5 };
@@ -41,6 +64,50 @@ export interface TrackItem {
   y: number;
   used: boolean;
 }
+
+export interface RivalTruck {
+  id: number;
+  nameZh: string;
+  nameEn: string;
+  color: number;
+  accent: number;
+  x: number;
+  d: number;
+  air: number;
+  yaw: number;
+  speed: number;
+  laneTarget: number;
+  pace: number;
+  wrecked: boolean;
+  wreckAge: number;
+  nearMissed: boolean;
+}
+
+export interface RocketMissile {
+  id: number;
+  x: number;
+  y: number;
+  d: number;
+  speed: number;
+  age: number;
+  alive: boolean;
+  targetRivalId: number | null;
+  targetItemIndex: number | null;
+}
+
+export interface CombatBurst {
+  x: number;
+  y: number;
+  d: number;
+  color: number;
+  kind: 'barrier' | 'rival' | 'missile';
+}
+
+const RIVAL_ROSTER = [
+  { id: 0, nameZh: '烈焰号', nameEn: 'Blaze', color: 0xff6b1a, accent: 0xffe033, startD: 7.5, startX: -3.8, pace: 0.96 },
+  { id: 1, nameZh: '苍穹号', nameEn: 'Cobalt', color: 0x1698ff, accent: 0x6fffff, startD: 13.0, startX: 3.8, pace: 1.01 },
+  { id: 2, nameZh: '毒牙号', nameEn: 'Venom', color: 0x9b30ff, accent: 0x7cff38, startD: 18.5, startX: -0.2, pace: 1.06 },
+] as const;
 
 // Distances also drive the scenery, so changing a split never desynchronises its pickups.
 export const CASTLE = 359;
@@ -195,6 +262,27 @@ export class RallyRun {
   bank = 0;
   private nextItem = 0;
 
+  // v4.0.0 Active Driving & Vehicular Combat state
+  nitro = NITRO_START;
+  nitroActive = false;
+  braking = false;
+  driftCharge = 0;
+  private nitroInput = false;
+  private brakeInput = false;
+  private steerAxis: -1 | 0 | 1 = 0;
+  missileCooldown = 0;
+  jumpCooldown = 0;
+  jumpTimer = 0;
+  nearMisses = 0;
+  barriersSmashed = 0;
+  takedowns = 0;
+  rivals: RivalTruck[] = [];
+  missiles: RocketMissile[] = [];
+  lastCombatBurst: CombatBurst | null = null;
+  private nextMissileId = 1;
+  private nearMissedItems = new Set<TrackItem>();
+  private rivalNearMissCooldown = new Map<number, number>();
+
   constructor(
     private readonly notify: (event: RunEvent) => void = () => {},
     readonly automatic = false,
@@ -205,6 +293,147 @@ export class RallyRun {
     if (stage && build?.course !== stage.course)
       this.build = { course: stage.course, design: build?.design ?? STOCK };
     this.items = courseItems(this.build, stage, chassis);
+    if (this.build) {
+      this.rivals = RIVAL_ROSTER.map((spec) => ({
+        id: spec.id,
+        nameZh: spec.nameZh,
+        nameEn: spec.nameEn,
+        color: spec.color,
+        accent: spec.accent,
+        x: spec.startX,
+        d: spec.startD,
+        air: 0,
+        yaw: 0,
+        speed: 7.5,
+        laneTarget: spec.startX,
+        pace: spec.pace,
+        wrecked: false,
+        wreckAge: 0,
+        nearMissed: false,
+      }));
+    }
+  }
+
+  get hasRocketBooster(): boolean {
+    return !!this.build && (this.build.design[8] === '3' || this.turbine);
+  }
+  get hasSpringBoost(): boolean {
+    return this.part === 'spring' || this.route[0] === 'S';
+  }
+  get missileMaxCooldown(): number {
+    return this.hasRocketBooster ? MISSILE_COOLDOWN_ROCKET : MISSILE_COOLDOWN;
+  }
+  get jumpMaxCooldown(): number {
+    return this.hasSpringBoost ? JUMP_COOLDOWN_SPRING : JUMP_COOLDOWN;
+  }
+  get canFireMissiles(): boolean {
+    return !!this.build && !this.over && !this.crashed && this.missileCooldown <= 0;
+  }
+  get canManualJump(): boolean {
+    return !this.over && !this.crashed && this.jumpCooldown <= 0 && this.jumpTimer <= 0 && this.air <= 0.05;
+  }
+  get raceRank(): number {
+    if (!this.rivals.length) return 1;
+    let rank = 1;
+    for (const r of this.rivals) {
+      if (!r.wrecked && r.d > this.d) rank++;
+    }
+    return rank;
+  }
+  get totalRacers(): number {
+    return 1 + this.rivals.length;
+  }
+
+  addNitro(amount: number): void {
+    if (amount <= 0) return;
+    this.nitro = clamp(this.nitro + amount, 0, NITRO_MAX);
+  }
+  setNitro(active: boolean): void {
+    this.nitroInput = active;
+    if (!active) this.nitroActive = false;
+  }
+  setBrake(active: boolean): void {
+    this.brakeInput = active;
+    if (!active) this.braking = false;
+  }
+  setSteerAxis(axis: -1 | 0 | 1): void {
+    if (this.steerAxis !== 0 && axis === 0 && this.waitingGate < 0 && !this.over) {
+      // Smoothly hold the player's current continuous X coordinate upon release.
+      const settle = clamp(this.x + this.yaw * 0.42, -EDGE, EDGE);
+      if (this.build && this.lane) {
+        if (this.targetLane !== null) this.exitTarget = settle;
+        else this.target = this.lane * clamp(settle * this.lane, INNER, 5.75);
+      } else {
+        this.target = settle;
+      }
+    }
+    this.steerAxis = axis;
+  }
+  fireMissiles(): boolean {
+    if (!this.canFireMissiles) return false;
+    this.missileCooldown = this.missileMaxCooldown;
+    const lockedRivals = new Set<number>();
+    const lockedItems = new Set<number>();
+    const baseSpeed = Math.max(this.speed + 34, 48);
+    for (const side of [-1, 1] as const) {
+      const originX = clamp(this.x + side * 0.85, -EDGE, EDGE);
+      // Lock onto closest ahead live rival or unused red barrier within 64m
+      let bestRival: RivalTruck | null = null;
+      let bestRivalScore = Infinity;
+      for (const r of this.rivals) {
+        if (r.wrecked || lockedRivals.has(r.id)) continue;
+        const dd = r.d - this.d;
+        if (dd < 1.5 || dd > 64) continue;
+        const score = dd + Math.abs(r.x - originX) * 2.2;
+        if (score < bestRivalScore) {
+          bestRivalScore = score;
+          bestRival = r;
+        }
+      }
+      let bestItemIdx: number | null = null;
+      let bestItemScore = Infinity;
+      for (let i = this.nextItem; i < this.items.length; i++) {
+        const it = this.items[i];
+        if (it.d > this.d + 64) break;
+        if (it.used || it.kind !== 'barrier' || lockedItems.has(i)) continue;
+        const dd = it.d - this.d;
+        if (dd < 1.5) continue;
+        const score = dd + Math.abs(it.x - originX) * 2.4;
+        if (score < bestItemScore) {
+          bestItemScore = score;
+          bestItemIdx = i;
+        }
+      }
+      let targetRivalId: number | null = null;
+      let targetItemIndex: number | null = null;
+      if (bestRival && (bestItemIdx === null || bestRivalScore <= bestItemScore + 6)) {
+        targetRivalId = bestRival.id;
+        lockedRivals.add(bestRival.id);
+      } else if (bestItemIdx !== null) {
+        targetItemIndex = bestItemIdx;
+        lockedItems.add(bestItemIdx);
+      }
+      this.missiles.push({
+        id: this.nextMissileId++,
+        x: originX,
+        y: this.air + 0.95,
+        d: this.d + 1.5,
+        speed: baseSpeed,
+        age: 0,
+        alive: true,
+        targetRivalId,
+        targetItemIndex,
+      });
+    }
+    this.notify('missileFire');
+    return true;
+  }
+  triggerJump(): boolean {
+    if (!this.canManualJump) return false;
+    this.jumpTimer = JUMP_DURATION;
+    this.jumpCooldown = this.jumpMaxCooldown;
+    this.notify('manualJump');
+    return true;
   }
 
   get waitingGate() {
@@ -362,6 +591,40 @@ export class RallyRun {
     const oldD = this.d;
     this.slow = Math.max(0, this.slow - dt);
     this.boost = Math.max(0, this.boost - dt);
+    this.missileCooldown = Math.max(0, this.missileCooldown - dt);
+    this.jumpCooldown = Math.max(0, this.jumpCooldown - dt);
+
+    // Continuous smooth steering input across the entire road (-5.85..+5.85)
+    if (this.steerAxis !== 0 && gate < 0) {
+      if (this.build && this.lane) {
+        if (this.targetLane !== null) {
+          const baseExit = this.exitTarget ?? this.x;
+          this.exitTarget = clamp(baseExit + this.steerAxis * 14.5 * dt, -EDGE, EDGE);
+        } else {
+          this.target = this.lane * clamp((this.target + this.steerAxis * 14.5 * dt) * this.lane, INNER, 5.75);
+        }
+      } else {
+        this.target = clamp(this.x + this.steerAxis * 4.2, -EDGE, EDGE);
+      }
+    }
+
+    // Active Nitro Overdrive & Brake/Drift state
+    const gateHold = gate >= 0 && !this.pending && this.fitDistance <= FIT.stop + 0.5;
+    const wasNitro = this.nitroActive;
+    const minIgnite = wasNitro ? 0.01 : 4;
+    this.nitroActive = this.nitroInput && this.nitro >= minIgnite && !this.crashed && !gateHold;
+    if (this.nitroActive) {
+      this.nitro = clamp(this.nitro - NITRO_DRAIN_PER_SEC * dt, 0, NITRO_MAX);
+      if (this.nitro <= 0) this.nitroActive = false;
+      if (!wasNitro && this.nitroActive) this.notify('nitroStart');
+    }
+    this.braking = this.brakeInput && !this.nitroActive && !this.crashed && !gateHold;
+    if (this.braking && Math.abs(this.yaw) > 0.22) {
+      const gain = 10 * dt;
+      this.driftCharge += gain;
+      this.addNitro(gain);
+    }
+
     const base = this.onSand
       ? 7.5
       : this.part === 'spring' && this.lane
@@ -386,7 +649,9 @@ export class RallyRun {
       )
         cruising *= 0.76;
     }
-    this.speed += (cruising - this.speed) * (1 - Math.exp(-dt * 6));
+    if (this.nitroActive) cruising *= NITRO_SPEED_MULT;
+    else if (this.braking) cruising = Math.max(3.6, cruising * BRAKE_SPEED_MULT);
+    this.speed += (cruising - this.speed) * (1 - Math.exp(-dt * (this.nitroActive ? 9 : this.braking ? 8 : 6)));
     // Stop at the signs for undecided players. A mandatory time trial keeps counting down.
     if (gate >= 0 && !this.pending) {
       this.speed = Math.min(this.speed, Math.max(0, (this.fitDistance - FIT.stop) * 2));
@@ -428,12 +693,14 @@ export class RallyRun {
       this.x = this.lane * clamp(this.lane * this.x, INNER, 5.75);
       this.part = lanePart(gate, this.lane);
       this.route += this.part === 'spring' ? 'S' : 'W';
+      this.addNitro(NITRO_GATE_GAIN);
       this.notify(this.part);
     }
+    let bridgeAir = 0;
     if (this.lane) {
       const at = (offset: number) => oldD < GATES[this.route.length - 1] + offset && this.offset >= offset;
       if (this.part === 'spring') {
-        this.air = flight(this.offset, this.currentTerrain, !!this.build);
+        bridgeAir = flight(this.offset, this.currentTerrain, !!this.build);
         if (at(BRIDGE.launch)) this.notify('jump');
         if (at(BRIDGE.land)) this.notify('land');
       } else if (at(12)) this.notify('sand');
@@ -442,6 +709,7 @@ export class RallyRun {
         this.tricks++;
         this.bank += this.trickPoints;
         this.boost = 1.1 + (this.stage && this.chassis === 3 ? trickSeconds[this.slot] : 0);
+        this.addNitro(16);
         this.notify('trickLand');
       }
       if (at(this.build ? EXIT : BRIDGE.merge)) {
@@ -453,6 +721,15 @@ export class RallyRun {
         }
       }
     }
+    let manualAir = 0;
+    if (this.jumpTimer > 0) {
+      this.jumpTimer = Math.max(0, this.jumpTimer - dt);
+      const u = 1 - this.jumpTimer / JUMP_DURATION;
+      const peak = this.hasSpringBoost ? 3.5 : 2.85;
+      manualAir = 4 * peak * u * (1 - u);
+      if (this.jumpTimer === 0 && bridgeAir <= 0.01) this.notify('land');
+    }
+    this.air = Math.max(bridgeAir, manualAir);
     if (this.smashed) this.smashAge += dt;
     let crossed: number | null = null;
     if (this.build) {
@@ -474,6 +751,7 @@ export class RallyRun {
       const margin = item.kind === 'brick' ? 0.35 : ROW_MARGIN;
       if (item.d > this.d + margin) break;
       this.nextItem++;
+      if (item.used) continue;
       let radius = this.magnet ? 3.7 : this.build && this.route[0] === 'W' ? 1.85 : this.onSand ? 1.65 : 1.4;
       if (this.stage && this.chassis === 1 && !this.magnet) radius -= 0.18;
       const missed =
@@ -484,10 +762,36 @@ export class RallyRun {
             : Math.abs(this.x - item.x) > (item.kind === 'barrier' ? BARRIER_RADIUS : 2);
       if (missed || Math.abs(this.air - item.y) > 1) {
         if (item.kind === 'brick' && (!this.lane || item.x * this.lane > 0)) this.streak = 0;
+        // Near-Miss Swerve / Aerial Vault over a red barrier awards +16 NITRO!
+        if (
+          this.build &&
+          item.kind === 'barrier' &&
+          !item.used &&
+          !this.nearMissedItems.has(item)
+        ) {
+          const dx = Math.abs(this.x - item.x);
+          const closePass = dx > BARRIER_RADIUS && dx <= BARRIER_RADIUS + 1.55;
+          const cleanVault = this.air > 1 && dx <= BARRIER_RADIUS + 0.55;
+          if (closePass || cleanVault) {
+            this.nearMissedItems.add(item);
+            this.nearMisses++;
+            this.addNitro(NITRO_NEAR_MISS_GAIN);
+            this.notify('nearMiss');
+          }
+        }
         continue;
       }
       item.used = true;
       if (item.kind === 'barrier') {
+        if (this.nitroActive) {
+          // NITRO RAMMING SHIELD: smash right through red barriers into bonus bricks!
+          this.barriersSmashed++;
+          this.bricks += NITRO_SMASH_BRICKS;
+          this.bank += 120;
+          this.lastCombatBurst = { x: item.x, y: 0.9, d: item.d, color: 0xff3b30, kind: 'barrier' };
+          this.notify('nitroSmash');
+          continue;
+        }
         if (this.slow > 0) continue; // A wide obstacle can occupy two adjoining blocks.
         this.hits++;
         this.streak = this.boost = 0;
@@ -497,13 +801,175 @@ export class RallyRun {
         this.boosts++;
         this.boost = this.build && this.route[0] === 'S' ? 1.68 : 1.35;
         this.bank += 80;
+        this.addNitro(NITRO_BOOST_GAIN);
         this.notify('boost');
       } else {
         this.bricks++;
+        this.addNitro(NITRO_BRICK_GAIN);
         this.maxStreak = Math.max(this.maxStreak, ++this.streak);
         const chain = this.streak % 5 === 0;
         if (chain) this.bank += 50;
         this.notify(chain ? 'bank' : 'brick');
+      }
+    }
+    this.stepRivals(dt);
+    this.stepMissiles(dt);
+  }
+
+  private stepRivals(dt: number) {
+    if (!this.rivals.length || !this.build) return;
+    const courseSpeed = this.stage ? this.stage.speed : courses[this.build.course].speed;
+    for (const r of this.rivals) {
+      const cd = this.rivalNearMissCooldown.get(r.id) ?? 0;
+      if (cd > 0) this.rivalNearMissCooldown.set(r.id, Math.max(0, cd - dt));
+      if (r.wrecked) {
+        r.wreckAge += dt;
+        continue;
+      }
+      if (r.d >= LENGTH) {
+        r.speed = Math.max(0, r.speed - 14 * dt);
+        continue;
+      }
+      // Gentle rubberbanding keeps all 3 rivals in the heat of battle without ruining fairness
+      const gap = r.d - this.d;
+      const baseCruising = 9.4 * courseSpeed * r.pace;
+      const band = gap > 36 ? -2.4 : gap < -26 ? 2.1 : 0;
+      const targetSpeed = clamp(baseCruising + band, 6.8, 15.6);
+      r.speed += (targetSpeed - r.speed) * (1 - Math.exp(-dt * 4));
+      r.d = Math.min(LENGTH, r.d + r.speed * dt);
+
+      // Navigate upcoming splits and fence openings
+      let desiredX = r.laneTarget;
+      const gateIdx = GATES.findIndex((g) => r.d >= g - 10 && r.d < g + EXIT);
+      if (gateIdx >= 0) {
+        const springSide = sideOfSpring(gateIdx);
+        const prefersSpring = (r.id + gateIdx) % 2 === 0;
+        const side = prefersSpring ? springSide : (-springSide as Side);
+        desiredX = side * (3.1 + (r.id - 1) * 0.55);
+        const off = r.d - GATES[gateIdx];
+        r.air = prefersSpring && off >= BRIDGE.launch && off <= BRIDGE.land ? flight(off, gateIdx, true) : 0;
+      } else {
+        r.air = 0;
+        // Aim for the next open green gate lane when approaching a fence row
+        let aimedFence = false;
+        for (let s = 0; s < GATES.length; s++) {
+          for (let row = 0; row < FENCES.length; row++) {
+            const fd = GATES[s] + FENCES[row];
+            if (fd > r.d - 1 && fd - r.d < 24) {
+              desiredX = clamp(gateLane(this.build.course, s, row, this.stage) + (r.id - 1) * 0.55, -EDGE + 0.4, EDGE - 0.4);
+              aimedFence = true;
+              break;
+            }
+          }
+          if (aimedFence) break;
+        }
+        if (!aimedFence) {
+          desiredX = Math.sin(r.d * 0.055 + r.id * 2.1) * 3.9;
+        }
+      }
+      r.laneTarget = clamp(desiredX, -EDGE + 0.45, EDGE - 0.45);
+      const move = clamp((r.laneTarget - r.x) * 4.8, -8.5, 8.5);
+      r.x = clamp(r.x + move * dt, -EDGE + 0.35, EDGE - 0.35);
+      r.yaw += (clamp(move / 9, -1, 1) - r.yaw) * (1 - Math.exp(-dt * 8));
+
+      // Check player-vs-rival combat & near-miss
+      const dd = Math.abs(r.d - this.d);
+      const dx = Math.abs(r.x - this.x);
+      const dy = Math.abs(r.air - this.air);
+      if (dd < 2.6 && dx < 2.15 && dy < 1.35) {
+        if (this.nitroActive) {
+          this.takedownRival(r);
+        } else {
+          // Non-nitro bump: rival yields cleanly so passive/legacy runs never take unfair damage
+          r.laneTarget = this.x >= 0 ? -4.4 : 4.4;
+          r.x = clamp(r.x + (r.x >= this.x ? 1 : -1) * 1.4 * dt * 8, -EDGE + 0.35, EDGE - 0.35);
+        }
+      } else if (dd < 2.4 && dx >= 1.9 && dx <= 3.7 && dy < 1.8 && (this.rivalNearMissCooldown.get(r.id) ?? 0) <= 0) {
+        r.nearMissed = true;
+        this.rivalNearMissCooldown.set(r.id, 3.2);
+        this.nearMisses++;
+        this.addNitro(NITRO_NEAR_MISS_GAIN);
+        this.notify('nearMiss');
+      }
+    }
+  }
+
+  private takedownRival(r: RivalTruck) {
+    if (r.wrecked) return;
+    r.wrecked = true;
+    r.wreckAge = 0;
+    this.takedowns++;
+    this.bricks += TAKEDOWN_BRICKS;
+    this.bank += 150;
+    this.addNitro(18);
+    this.lastCombatBurst = { x: r.x, y: r.air + 1.0, d: r.d, color: r.color, kind: 'rival' };
+    this.notify('takedown');
+  }
+
+  private stepMissiles(dt: number) {
+    if (!this.missiles.length) return;
+    for (let i = this.missiles.length - 1; i >= 0; i--) {
+      const m = this.missiles[i];
+      if (!m.alive) {
+        this.missiles.splice(i, 1);
+        continue;
+      }
+      m.age += dt;
+      m.d += m.speed * dt;
+      if (m.age > 1.8 || m.d > LENGTH + 12) {
+        m.alive = false;
+        this.missiles.splice(i, 1);
+        continue;
+      }
+      // Homing guidance toward locked rival or barrier
+      let aimX: number | null = null;
+      if (m.targetRivalId !== null) {
+        const target = this.rivals.find((r) => r.id === m.targetRivalId && !r.wrecked);
+        if (target && target.d >= m.d - 1.5) aimX = target.x;
+        else m.targetRivalId = null;
+      }
+      if (aimX === null && m.targetItemIndex !== null) {
+        const item = this.items[m.targetItemIndex];
+        if (item && !item.used && item.d >= m.d - 1.5) aimX = item.x;
+        else m.targetItemIndex = null;
+      }
+      if (aimX !== null) {
+        const steer = clamp((aimX - m.x) * 10, -18, 18);
+        m.x = clamp(m.x + steer * dt, -EDGE, EDGE);
+      }
+
+      // 1. Check hit against live AI rival trucks
+      let hit = false;
+      for (const r of this.rivals) {
+        if (r.wrecked) continue;
+        if (Math.abs(m.d - r.d) < 2.8 && Math.abs(m.x - r.x) < 2.25) {
+          m.alive = false;
+          hit = true;
+          this.takedownRival(r);
+          break;
+        }
+      }
+      if (hit) {
+        this.missiles.splice(i, 1);
+        continue;
+      }
+      // 2. Check hit against unused red barriers ahead
+      for (let j = this.nextItem; j < this.items.length; j++) {
+        const item = this.items[j];
+        if (item.d > m.d + 2.4) break;
+        if (item.used || item.kind !== 'barrier') continue;
+        if (Math.abs(m.d - item.d) < 2.4 && Math.abs(m.x - item.x) < 2.25) {
+          item.used = true;
+          m.alive = false;
+          this.barriersSmashed++;
+          this.bricks += this.hasRocketBooster ? 7 : 5;
+          this.bank += 90;
+          this.addNitro(8);
+          this.lastCombatBurst = { x: item.x, y: 0.9, d: item.d, color: 0xff5a1f, kind: 'missile' };
+          this.notify('missileHit');
+          this.missiles.splice(i, 1);
+          break;
+        }
       }
     }
   }

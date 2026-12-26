@@ -121,6 +121,11 @@ const paths = {
   rocket: 'M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09zM12 15l-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2zM9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5',
   globe: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z',
   burst: 'M12 2l2.4 6.2L21 6l-3.8 5.4L22 16l-6.6-.4L14 22l-3.4-5.6L4 19l3.2-5.8L2 8.5l6.5.2z',
+  nitro: 'M13 2L4 14h6l-1 8 9-12h-6l1-8z',
+  missile: 'M14 4l6 6-9 9H5v-6l9-9zm-7 13l-3 3m11-11l-4-4',
+  jump: 'M12 18V5m-6 6 6-6 6 6M5 21h14',
+  brake: 'M7 6l5 5 5-5M7 13l5 5 5-5',
+  crown: 'M3 18h18l-2-10-4.5 4L12 6l-2.5 6L5 8l-2 10z',
 };
 function icon(name: keyof typeof paths) {
   return (
@@ -183,7 +188,12 @@ export class RallyGame {
   private preview: Part = 'wide';
   private abort = new AbortController();
   private pressed = new Set<string>();
+  private keySteerSince = 0;
+  private keySteerDir: -1 | 0 | 1 = 0;
   private touch = new RaceTouch();
+  private nitroPointers = new Set<number>();
+  private brakePointers = new Set<number>();
+  private steerPointers = new Map<number, { side: Side; startMs: number; startX: number }>();
   private rotation?: { id: number; start: number; last: number };
   private duel = readDuel(location.hash);
   private pendingDuel?: ReturnType<typeof readDuel>;
@@ -811,11 +821,19 @@ export class RallyGame {
     this.view.innerHTML = `
       <div class="rr-race">
         <header class="rr-top">
-          <div class="rr-panel rr-tally"><span>${icon('brick')}<b data-stat="bricks">0</b></span><span class="rr-score-live"><b data-stat="score">0</b><small>${t('分', 'pts')}</small></span><span class="rr-hearts" data-stat="hp">${icon('heart').repeat(3)}</span></div>
+          <div class="rr-left-group">
+            ${this.run.build ? `<div class="rr-rank rank-4" data-stat="rank" aria-label="${t('当前排名', 'Race Position')}">${icon('crown')}<b>${t('第4', '4th')}</b><small>/4</small></div>` : ''}
+            <div class="rr-panel rr-tally"><span>${icon('brick')}<b data-stat="bricks">0</b></span><span class="rr-score-live"><b data-stat="score">0</b><small>${t('分', 'pts')}</small></span><span class="rr-hearts" data-stat="hp">${icon('heart').repeat(3)}</span></div>
+          </div>
           <div class="rr-velocity">${icon('drive')}<strong data-stat="velocity">0</strong><small>km/h</small></div>
           <div class="rr-tools"><b class="rr-panel rr-time" data-stat="time">0.0 s</b><button class="rr-circle" data-do="pause" aria-label="${t('暂停', 'Pause')}">${icon('pause')}</button></div>
         </header>
         <div class="rr-progress"><div><i data-stat="progress"></i>${(this.practice ? [GATES[0]] : GATES).map((g) => `<em style="left:${(g / (this.practice ? practiceLength : LENGTH)) * 100}%"></em>`).join('')}<span data-stat="rival" hidden></span></div>${icon('flag')}</div>
+        <div class="rr-nitro-hud" data-stat="nitroHud" aria-label="${t('氮气槽', 'Nitro Gauge')}">
+          <span class="rr-nitro-tag">${icon('nitro')}<b>${t('氮气', 'NITRO')}</b></span>
+          <div class="rr-nitro-track"><i data-stat="nitroFill" style="transform:scaleX(0.45)"></i></div>
+          <em data-stat="nitroPct">45%</em>
+        </div>
         <div class="rr-gap" data-stat="gap" hidden></div>
         <div class="rr-notice" data-stat="notice" aria-live="polite"></div>
         <div class="rr-reward" data-stat="reward" aria-live="polite"></div>
@@ -846,7 +864,7 @@ export class RallyGame {
     el.classList.add('pop');
   }
 
-  private reward(text: string, kind: 'boost' | 'hit' | 'perfect') {
+  private reward(text: string, kind: 'boost' | 'hit' | 'perfect' | 'nitro' | 'smash' | 'takedown') {
     const el = this.hud.reward;
     el.textContent = text;
     el.className = 'rr-reward ' + kind;
@@ -994,6 +1012,44 @@ export class RallyGame {
         );
         this.hud.hp.children[3 - r.hits].classList.add('lost');
         break;
+      case 'nitroStart':
+        sound.playNitroIgnite();
+        bridge.vibrate('light');
+        this.reward(t('氮气冲刺 · 撞盾开启！', 'NITRO OVERDRIVE!'), 'nitro');
+        break;
+      case 'nitroSmash':
+        sound.playTakedown();
+        bridge.vibrate('medium');
+        this.reward(t('冲撞破障！+8 金砖', 'BARRIER SMASH! +8 BRICKS'), 'smash');
+        break;
+      case 'nearMiss':
+        sound.playNearMiss();
+        bridge.vibrate('light');
+        this.reward(t('擦身漂移！+氮气', 'NEAR MISS! +NITRO'), 'nitro');
+        break;
+      case 'missileFire':
+        sound.playMissileLaunch();
+        bridge.vibrate('light');
+        break;
+      case 'missileHit':
+        sound.playBrickExplosion('medium');
+        bridge.vibrate('light');
+        this.reward(
+          en
+            ? `MISSILE HIT! +${r.hasRocketBooster ? 7 : 5} BRICKS`
+            : `导弹爆破！+${r.hasRocketBooster ? 7 : 5} 金砖`,
+          'smash',
+        );
+        break;
+      case 'takedown':
+        sound.playTakedown();
+        bridge.vibrate('heavy');
+        this.reward(t('击毁对手！+15 金砖', 'TAKEDOWN! +15 BRICKS'), 'takedown');
+        break;
+      case 'manualJump':
+        sound.playSpringBoing();
+        bridge.vibrate('light');
+        break;
     }
   };
 
@@ -1006,7 +1062,27 @@ export class RallyGame {
     set(h.bricks, String(r.bricks));
     if (h.score) set(h.score, String(r.score));
     const raceEl = h.bricks.closest?.('.rr-race');
-    if (raceEl) raceEl.classList.toggle('boosting', r.boost > 0);
+    if (raceEl) {
+      raceEl.classList.toggle('boosting', r.boost > 0 || r.nitroActive);
+      raceEl.classList.toggle('nitro-on', r.nitroActive);
+      raceEl.classList.toggle('braking', r.braking);
+    }
+    if (h.rank && r.build) {
+      const rank = r.raceRank;
+      const enOrd = ['1st', '2nd', '3rd', '4th'][rank - 1] ?? `${rank}th`;
+      const zhOrd = `第${rank}`;
+      const b = h.rank.querySelector('b');
+      if (b) set(b, isEn() ? enOrd : zhOrd);
+      h.rank.className = `rr-rank rank-${rank}`;
+    }
+    if (h.nitroFill && h.nitroPct && h.nitroHud) {
+      const pct = Math.round(r.nitro);
+      h.nitroFill.style.transform = `scaleX(${clamp(r.nitro / 100, 0, 1)})`;
+      set(h.nitroPct, pct + '%');
+      h.nitroHud.classList.toggle('active', r.nitroActive);
+      h.nitroHud.classList.toggle('full', pct >= 90);
+      h.nitroHud.classList.toggle('low', pct < 12 && !r.nitroActive);
+    }
     if (this.mode === 'tour' && this.stage && !this.practice) {
       this.achievedGoals ??= [false, false, false];
       for (const i of [1, 2]) {
@@ -1031,7 +1107,8 @@ export class RallyGame {
     set(h.time, countdown === null ? r.time.toFixed(1) + ' s' : (en ? `${countdown.toFixed(1)}s left` : '剩 ' + countdown.toFixed(1) + 's'));
     h.time.classList.toggle('urgent', countdown !== null && countdown < 6);
     set(h.velocity, String(Math.round(r.speed * 3.6)));
-    h.velocity.parentElement!.classList.toggle('boost', !!r.boost);
+    h.velocity.parentElement!.classList.toggle('boost', !!r.boost || r.nitroActive);
+    h.velocity.parentElement!.classList.toggle('nitro', r.nitroActive);
     h.progress.style.transform =
       'scaleX(' + Math.min(1, r.d / (this.practice ? practiceLength : LENGTH)) + ')';
     if (this.raceGhost) {
@@ -1101,7 +1178,7 @@ export class RallyGame {
       h.notice.classList.toggle('safe', r.targetLane !== null);
     }
     set(h.combo, r.streak >= 3 ? (r.streak % 5 === 0 ? t('连收 +50', 'STREAK +50') : t('连收 ×', 'STREAK ×') + r.streak) : '');
-    const key = [index, r.route, r.boosts, !r.build && !!r.lane, this.trickLabel].join('|');
+    const key = [index, !!r.pending, r.route, r.boosts, !r.build && !!r.lane, this.trickLabel].join('|');
     if (this.controlsKey !== key) this.updateControls(key, index);
     if (this.stage) {
       const target = h.controls.querySelector<HTMLElement>('[data-objective]');
@@ -1161,6 +1238,7 @@ export class RallyGame {
     }
     const target = r.targetLane;
     const selected = queued ?? (r.innerLine ? null : Math.round(clamp(r.target / 4, -1, 1)));
+    const steerBtnSide = this.activeSteerSide();
     for (const button of this.laneButtons) {
       if (button.dataset.side !== undefined) {
         const state = String(Number(button.dataset.side) === r.pending);
@@ -1169,12 +1247,42 @@ export class RallyGame {
         const side = Number(button.dataset.steer);
         button.classList.toggle('suggest', target !== null && side * 4 === target);
         button.classList.toggle('chosen', side === selected);
-        button.classList.toggle('held', side === held);
-        const state = String(side === selected);
+        button.classList.toggle('held', side === held || side === steerBtnSide);
+        const state = String(side === selected || side === steerBtnSide);
         if (button.getAttribute('aria-pressed') !== state) button.setAttribute('aria-pressed', state);
         const caption = button.querySelector('span');
         if (caption) set(caption, side === queued ? t('已预选', 'Queued') : button.getAttribute('aria-label')!);
       }
+    }
+    // Live Action Deck button states (Nitro fill, Brake active, Missile & Jump cooldown sweeps)
+    const nitroBtn = h.controls.querySelector<HTMLButtonElement>('[data-action="nitro"]');
+    if (nitroBtn) {
+      nitroBtn.classList.toggle('active', r.nitroActive);
+      nitroBtn.classList.toggle('ready', r.nitro >= 15 && !r.nitroActive);
+      nitroBtn.classList.toggle('empty', r.nitro < 4);
+      nitroBtn.style.setProperty('--fill', Math.round(r.nitro) + '%');
+    }
+    const brakeBtn = h.controls.querySelector<HTMLButtonElement>('[data-action="brake"]');
+    if (brakeBtn) brakeBtn.classList.toggle('active', r.braking);
+    const missileBtn = h.controls.querySelector<HTMLButtonElement>('[data-action="missile"]');
+    if (missileBtn) {
+      const ready = r.canFireMissiles;
+      missileBtn.classList.toggle('ready', ready);
+      missileBtn.classList.toggle('cooling', !ready);
+      const frac = ready ? 1 : 1 - r.missileCooldown / r.missileMaxCooldown;
+      missileBtn.style.setProperty('--cd', Math.round(clamp(frac, 0, 1) * 100) + '%');
+      const sub = missileBtn.querySelector('small');
+      if (sub) set(sub, ready ? (r.hasRocketBooster ? t('双发+', '×2+') : t('双发', '×2')) : r.missileCooldown.toFixed(1) + 's');
+    }
+    const jumpBtn = h.controls.querySelector<HTMLButtonElement>('[data-action="jump"]');
+    if (jumpBtn) {
+      const ready = r.canManualJump;
+      jumpBtn.classList.toggle('ready', ready);
+      jumpBtn.classList.toggle('cooling', !ready);
+      const frac = ready ? 1 : 1 - r.jumpCooldown / r.jumpMaxCooldown;
+      jumpBtn.style.setProperty('--cd', Math.round(clamp(frac, 0, 1) * 100) + '%');
+      const sub = jumpBtn.querySelector('small');
+      if (sub) set(sub, ready ? (r.hasSpringBoost ? t('高跃', 'HIGH') : t('越障', 'VAULT')) : r.jumpCooldown.toFixed(1) + 's');
     }
   }
 
@@ -1193,7 +1301,7 @@ export class RallyGame {
     h.progress.parentElement!.querySelectorAll('em').forEach((el, i) => {
       el.className = r.route[i] || (index === i ? 'next' : '');
     });
-    if (index >= 0 && !this.auto) {
+    if (index >= 0 && !this.auto && !r.pending) {
       const opt = (side: Side) => {
         const p = lanePart(index, side);
         const zhMod = moduleAt(index, p === 'spring' ? 'S' : 'W', !!r.build);
@@ -1226,16 +1334,34 @@ export class RallyGame {
         : this.auto
           ? t('自动装配', 'Auto-Build')
           : !r.part
-            ? t('点按或滑过方向键换道', 'Tap or slide lanes to steer')
+            ? t('按住转向 · 氮气撞破路障', 'Hold steer · Nitro smashes barriers')
             : equipmentLocalized(r.route);
-      const button = (side: Side | 0, label: string, arrow: keyof typeof paths) =>
-        `<button data-steer="${side}" aria-label="${label}">${icon(arrow)}<span>${label}</span></button>`;
-      const middle = this.trickLabel
-        ? `<button class="rr-trick ${r.trickArmed ? 'done' : ''}" data-do="trick" ${r.canTrick ? '' : 'disabled'}>${this.trickLabel}</button>`
-        : button(0, t('中路', 'Center'), 'center');
-      h.controls.innerHTML = `<div class="rr-steering">
-        <div class="rr-kit"><span ${this.stage && !this.trickLabel ? 'data-objective' : ''}>${this.trickLabel ? (r.trickArmed ? t('特技已启动', 'Stunt Armed!') : t('空格 / 点按 · 特技 +', 'Space / Tap · Stunt +') + r.trickPoints) : title}</span><b>${t('绿门', 'Gates')} ${r.boosts}/${this.practice ? 2 : 6}</b></div>
-        <div class="rr-drive lanes">${button(-1, t('左转', 'Left'), 'back')}${middle}${button(1, t('右转', 'Right'), 'arrow')}</div>
+      const steerBtn = (side: Side, label: string, arrow: keyof typeof paths, keycap: string) =>
+        `<button class="rr-steer-btn" data-steer="${side}" aria-label="${label}">${icon(arrow)}<span>${label}</span><kbd>${keycap}</kbd></button>`;
+      const stuntFloat = this.trickLabel
+        ? `<button class="rr-trick rr-stunt-float ${r.trickArmed ? 'done' : ''}" data-do="trick" ${r.canTrick ? '' : 'disabled'}>${this.trickLabel}</button>`
+        : '';
+      h.controls.innerHTML = `<div class="rr-action-wrap">
+        <div class="rr-action-deck">
+          <div class="rr-steer-cluster">
+            <div class="rr-steer-pair">
+              ${steerBtn(-1, t('左转', 'Left'), 'back', 'A')}
+              ${steerBtn(1, t('右转', 'Right'), 'arrow', 'D')}
+            </div>
+            <button class="rr-act-btn rr-brake-btn" data-action="brake" aria-label="${t('刹车漂移', 'Brake & Drift')}">${icon('brake')}<span>${t('刹车', 'BRAKE')}</span><kbd>S</kbd></button>
+          </div>
+          <div class="rr-deck-meta">
+            ${stuntFloat}
+            <div class="rr-kit"><span ${this.stage && !this.trickLabel ? 'data-objective' : ''}>${this.trickLabel ? (r.trickArmed ? t('特技已启动', 'Stunt Armed!') : t('空格 / 点按 · 特技 +', 'Tap · Stunt +') + r.trickPoints) : title}</span><b>${t('绿门', 'Gates')} ${r.boosts}/${this.practice ? 2 : 6}</b></div>
+          </div>
+          <div class="rr-combat-cluster">
+            <div class="rr-skill-row">
+              <button class="rr-act-btn rr-missile-btn" data-action="missile" aria-label="${t('发射双联火箭弹', 'Fire Rocket Missiles')}">${icon('missile')}<span>${t('导弹', 'MISSILE')}<small>${r.hasRocketBooster ? t('双发+', '×2+') : t('双发', '×2')}</small></span><kbd>E</kbd></button>
+              <button class="rr-act-btn rr-jump-btn" data-action="jump" aria-label="${t('液压起跳', 'Hydraulic Jump')}">${icon('jump')}<span>${t('跳跃', 'JUMP')}<small>${r.hasSpringBoost ? t('高跃', 'HIGH') : t('越障', 'VAULT')}</small></span><kbd>J</kbd></button>
+            </div>
+            <button class="rr-act-btn rr-nitro-btn" data-action="nitro" aria-label="${t('按住氮气加速', 'Hold Nitro Overdrive')}">${icon('nitro')}<span>${t('氮气加速', 'NITRO')}</span><kbd>W / SPACE</kbd></button>
+          </div>
+        </div>
       </div>`;
     } else {
       h.controls.innerHTML = `<div class="rr-drive">
@@ -1268,10 +1394,8 @@ export class RallyGame {
               : '') + '跟着绿门提示变道，使用推荐零件时特技得 220 分，其他零件得 100 分。'
         : this.run.build
           ? en
-            ? 'Tap Left / Center / Right (or ← ↓ →) to steer; 3 hits wreck your truck. Pick parts in the gold zone and smash the finish castle!'
-            : '点左、中、右或按 ← ↓ → 变道，撞三次会散架。' +
-              (this.auto ? '' : '指针进金区时选零件。岔路上点金色键或按空格完成特技，得 100 分并加速。') +
-              '集齐 36 块金砖、通过 4 道绿门，各多得 150 分城堡奖励。'
+            ? 'Hold A/D (or drag) for smooth steering, W/Space for NITRO ramming shield, S to Brake/Drift, E for Rocket Missiles, and J to Hydraulic Jump!'
+            : '按住 A/D（或拖动）自由转向，按住 W/空格 开启氮气撞盾直接碾碎红障，S 刹车漂移，E 发射双联导弹，J 液压起跳越障！'
           : t(
               '左右拖动或按方向键转向，撞上三次路障就会散架。连续收集 5 块金砖加 50 分。',
               'Drag or press arrows to steer; 3 hits wreck your truck. Every 5-brick streak awards +50 pts.',
@@ -1433,8 +1557,10 @@ export class RallyGame {
       <div class="rr-summary">
         <div><b>${win ? timeText(result.seconds) : Math.floor(r.d) + ' m'}</b>${win ? t('用时', 'Time') : t('距离', 'Dist')}</div>
         <div><b>${r.bricks}</b>${t('金砖', 'Bricks')}</div>
+        ${r.build ? `<div><b>${en ? ['1st', '2nd', '3rd', '4th'][r.raceRank - 1] : `第${r.raceRank}`}</b>${t('名次 /4', 'Rank /4')}</div>` : ''}
         <div><b>${win && demolished ? demolished : '×' + r.maxStreak}</b>${win && demolished ? t('破城积木', 'Smashed') : t('最高连收', 'Streak')}</div>
       </div>
+      ${r.takedowns || r.barriersSmashed || r.nearMisses ? `<div class="rr-combat-summary">${r.takedowns ? `<span>${t('击毁对手', 'Takedowns')} <b>${r.takedowns}</b></span>` : ''}${r.barriersSmashed ? `<span>${t('破障', 'Smashed')} <b>${r.barriersSmashed}</b></span>` : ''}${r.nearMisses ? `<span>${t('擦身', 'Near-Miss')} <b>${r.nearMisses}</b></span>` : ''}</div>` : ''}
       <div class="rr-path">${r.build ? (win ? '<b>' + (discovered ? t('新车入册 · ', 'New Build · ') : '') + carTitle(r.route) + '</b>' : '') + equipmentLocalized(r.route) : routeText(result.route) || t('尚未装配', 'Stock Build')}</div>
       ${this.dailySeedActive ? `<div class="rr-seed-pill">${t('种子', 'Seed')} <code>${this.dailySeedActive.seedCode}</code></div>` : ''}
       ${bp.next && !this.auto ? `<div class="rr-bp-mini"><span>${t('下个蓝图', 'Next Blueprint')}: ${en ? bp.next.enName : bp.next.zhName} (${bp.progressPct}%)</span><span class="rr-bp-bar"><i style="width:${bp.progressPct}%"></i></span></div>` : ''}
@@ -1908,9 +2034,11 @@ export class RallyGame {
       }
       return;
     }
-    if (e.code === 'Space' && this.state === 'race' && this.run.trickName) {
+    if (e.code === 'Space' && this.state === 'race') {
       e.preventDefault();
-      if (!e.repeat) this.run.trick();
+      if (!e.repeat && this.run.canTrick) this.run.trick();
+      this.pressed.add(e.code);
+      this.syncActiveInputs();
       return;
     }
     if (e.code === 'Space' || e.code === 'Enter') {
@@ -1924,27 +2052,102 @@ export class RallyGame {
       return;
     }
     if (this.state !== 'race') return;
-    if ((e.code === 'ArrowDown' || e.code === 'KeyS') && this.run.build) {
+    if (e.code === 'KeyW' || e.code === 'ArrowUp') {
       e.preventDefault();
-      this.run.tapLane(0);
+      this.pressed.add(e.code);
+      this.syncActiveInputs();
+      return;
+    }
+    if (e.code === 'ArrowDown' || e.code === 'KeyS') {
+      e.preventDefault();
+      this.pressed.add(e.code);
+      this.syncActiveInputs();
+      return;
+    }
+    if (e.code === 'KeyE' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+      e.preventDefault();
+      if (!e.repeat) this.run.fireMissiles();
+      return;
+    }
+    if (e.code === 'KeyJ') {
+      e.preventDefault();
+      if (!e.repeat) this.run.triggerJump();
       return;
     }
     const left = e.code === 'ArrowLeft' || e.code === 'KeyA';
     if (!left && e.code !== 'ArrowRight' && e.code !== 'KeyD') return;
     e.preventDefault();
+    const dir: Side = left ? -1 : 1;
     this.pressed.add(e.code);
-    if (!e.repeat) this.nudge(left ? -1 : 1);
+    if (!e.repeat) {
+      if (this.run.waitingGate >= 0) {
+        this.run.choose(dir);
+      } else {
+        this.keySteerDir = dir;
+        this.keySteerSince = performance.now();
+        this.run.setSteerAxis(dir);
+      }
+    }
   };
   private keyUp = (e: KeyboardEvent) => {
+    const wasSteer =
+      e.code === 'ArrowLeft' || e.code === 'KeyA' || e.code === 'ArrowRight' || e.code === 'KeyD';
     this.pressed.delete(e.code);
+    if (this.state === 'race') {
+      if (wasSteer) {
+        const nextDir = this.keyboardSteerDir();
+        if (nextDir === 0 && this.keySteerDir !== 0 && this.run.waitingGate < 0) {
+          const heldMs = performance.now() - this.keySteerSince;
+          this.run.setSteerAxis(0);
+          // Quick single tap gives a snappy lane-width step; holding stops right where released!
+          if (heldMs < 130) {
+            if (this.run.build) {
+              const curLane = Math.round(clamp(this.run.x / 4, -1, 1));
+              const nextLane = clamp(curLane + this.keySteerDir, -1, 1) as Lane;
+              this.run.tapLane(nextLane);
+            } else {
+              this.run.steer(this.run.x + this.keySteerDir * 2.2);
+            }
+          }
+          this.keySteerDir = 0;
+        } else if (nextDir !== 0) {
+          this.keySteerDir = nextDir;
+          this.keySteerSince = performance.now();
+          this.run.setSteerAxis(nextDir);
+        }
+      }
+      this.syncActiveInputs();
+    }
   };
+  private keyboardSteerDir(): -1 | 0 | 1 {
+    const r = Number(this.pressed.has('ArrowRight') || this.pressed.has('KeyD'));
+    const l = Number(this.pressed.has('ArrowLeft') || this.pressed.has('KeyA'));
+    return (r - l) as -1 | 0 | 1;
+  }
+  private activeSteerSide(): -1 | 0 | 1 {
+    let last: -1 | 0 | 1 = 0;
+    for (const p of this.steerPointers.values()) last = p.side;
+    return last || this.keyboardSteerDir();
+  }
+  private syncActiveInputs() {
+    const nitroKey =
+      this.pressed.has('KeyW') || this.pressed.has('ArrowUp') || this.pressed.has('Space');
+    const brakeKey = this.pressed.has('KeyS') || this.pressed.has('ArrowDown');
+    this.run.setNitro(nitroKey || this.nitroPointers.size > 0);
+    this.run.setBrake(brakeKey || this.brakePointers.size > 0);
+  }
   private nudge(side: Side) {
     if (this.run.waitingGate >= 0) this.run.choose(side);
     else if (this.run.build) this.run.tapLane(side);
     else this.run.steer(this.run.x + side * 2.2);
   }
   private raceButton(b: HTMLButtonElement) {
-    return b.dataset.steer !== undefined || b.dataset.do === 'pick' || b.dataset.do === 'trick';
+    return (
+      b.dataset.steer !== undefined ||
+      b.dataset.action !== undefined ||
+      b.dataset.do === 'pick' ||
+      b.dataset.do === 'trick'
+    );
   }
   private driveButton(b: HTMLButtonElement) {
     if (b.dataset.do === 'trick') this.run.trick();
@@ -1952,6 +2155,16 @@ export class RallyGame {
       this.touch.cancel();
       this.run.choose(Number(b.dataset.side) as Side);
       sound.playUiClick();
+    } else if (b.dataset.action === 'missile') {
+      this.run.fireMissiles();
+    } else if (b.dataset.action === 'jump') {
+      this.run.triggerJump();
+    } else if (b.dataset.action === 'nitro') {
+      this.run.setNitro(true);
+      setTimeout(() => this.syncActiveInputs(), 220);
+    } else if (b.dataset.action === 'brake') {
+      this.run.setBrake(true);
+      setTimeout(() => this.syncActiveInputs(), 220);
     } else this.run.tapLane(Number(b.dataset.steer) as Lane);
   }
   private down = (e: PointerEvent) => {
@@ -1959,13 +2172,50 @@ export class RallyGame {
     const b = (e.target as Element).closest('button');
     if (this.state === 'race') {
       if (b && (!this.raceButton(b) || b.disabled)) return;
+      if (b && b.dataset.action) {
+        e.preventDefault();
+        sound.unlock();
+        const act = b.dataset.action;
+        if (act === 'missile') {
+          this.run.fireMissiles();
+        } else if (act === 'jump') {
+          this.run.triggerJump();
+        } else if (act === 'nitro') {
+          this.nitroPointers.add(e.pointerId);
+          try {
+            this.view.setPointerCapture(e.pointerId);
+          } catch {}
+          this.syncActiveInputs();
+        } else if (act === 'brake') {
+          this.brakePointers.add(e.pointerId);
+          try {
+            this.view.setPointerCapture(e.pointerId);
+          } catch {}
+          this.syncActiveInputs();
+        }
+        return;
+      }
       if (b && b.dataset.steer === undefined) {
         e.preventDefault();
         this.driveButton(b);
         return;
       }
-      // Capture on the persistent layer: the HUD swaps its controls during
-      // tricks, boosts and at gates. The finger can slide across all three keys.
+      if (b && b.dataset.steer !== undefined && this.run.build) {
+        e.preventDefault();
+        sound.unlock();
+        const side = Number(b.dataset.steer) as Side;
+        if (this.run.waitingGate >= 0) {
+          this.run.choose(side);
+          return;
+        }
+        this.steerPointers.set(e.pointerId, { side, startMs: performance.now(), startX: this.run.x });
+        try {
+          this.view.setPointerCapture(e.pointerId);
+        } catch {}
+        this.run.setSteerAxis(side);
+        return;
+      }
+      // Canvas drag / tap steering (full continuous smooth steering across -5.85..+5.85)
       const row = b?.closest('.lanes');
       let pad;
       if (row) {
@@ -1985,6 +2235,12 @@ export class RallyGame {
   };
   private move = (e: PointerEvent) => {
     if (this.state === 'race') {
+      if (
+        this.nitroPointers.has(e.pointerId) ||
+        this.brakePointers.has(e.pointerId) ||
+        this.steerPointers.has(e.pointerId)
+      )
+        return;
       this.touch.move(this.run, e.pointerId, e.clientX, innerWidth, e.pointerType === 'touch');
       return;
     }
@@ -1998,15 +2254,46 @@ export class RallyGame {
     }
   };
   private up = (e: PointerEvent) => {
-    if (this.state === 'race') this.touch.end(this.run, e.pointerId, innerWidth);
+    if (this.state === 'race') {
+      if (this.nitroPointers.delete(e.pointerId) || this.brakePointers.delete(e.pointerId)) {
+        this.syncActiveInputs();
+        return;
+      }
+      const sp = this.steerPointers.get(e.pointerId);
+      if (sp) {
+        this.steerPointers.delete(e.pointerId);
+        const next = this.activeSteerSide();
+        this.run.setSteerAxis(next);
+        if (next === 0 && performance.now() - sp.startMs < 130 && this.run.waitingGate < 0) {
+          const curLane = Math.round(clamp(sp.startX / 4, -1, 1));
+          const nextLane = clamp(curLane + sp.side, -1, 1) as Lane;
+          this.run.tapLane(nextLane);
+        }
+        return;
+      }
+      this.touch.end(this.run, e.pointerId, innerWidth);
+    }
     this.cancel(e);
   };
   private cancel = (e: PointerEvent) => {
+    if (this.nitroPointers.delete(e.pointerId) || this.brakePointers.delete(e.pointerId)) {
+      this.syncActiveInputs();
+    }
+    if (this.steerPointers.delete(e.pointerId)) {
+      this.run.setSteerAxis(this.activeSteerSide());
+    }
     this.touch.cancel(e.pointerId);
     if (this.rotation?.id === e.pointerId) this.rotation = undefined;
   };
   private resetInput() {
     this.pressed.clear();
+    this.nitroPointers.clear();
+    this.brakePointers.clear();
+    this.steerPointers.clear();
+    this.keySteerDir = 0;
+    this.run.setNitro(false);
+    this.run.setBrake(false);
+    this.run.setSteerAxis(0);
     this.touch.cancel();
     this.rotation = undefined;
   }
@@ -2047,11 +2334,14 @@ export class RallyGame {
     const finale = evaluateSmashFinale(this.run, !!this.reduced?.matches);
     if (finale.active) dt *= finale.timeScale;
     if (this.state === 'race') {
-      const dir =
-        this.touch.held(this.run) ||
-        Number(this.pressed.has('ArrowRight') || this.pressed.has('KeyD')) -
-          Number(this.pressed.has('ArrowLeft') || this.pressed.has('KeyA'));
-      if (dir && !this.run.build) this.nudge(dir < 0 ? -1 : 1);
+      const steerDir = this.activeSteerSide();
+      if (this.run.build) {
+        this.run.setSteerAxis(steerDir);
+      } else {
+        const dir = this.touch.held(this.run) || steerDir;
+        if (dir) this.nudge(dir < 0 ? -1 : 1);
+      }
+      this.syncActiveInputs();
       this.run.advance(dt * this.coach.rate());
       this.coach.update(dt);
       if (this.practice && this.run.boosts + this.run.hits >= 2) {
@@ -2066,7 +2356,7 @@ export class RallyGame {
         this.ending = this.run.build ? (this.run.finished ? (this.run.smashed ? CASTLE_ENDING_DURATION : 0.62) : 1) : 0;
         this.state = 'ending';
         this.resetInput();
-      } else sound.updateDrive(this.run.speed, !!this.run.boost, this.run.air, this.run.yaw);
+      } else sound.updateDrive(this.run.speed, !!(this.run.boost || this.run.nitroActive), this.run.air, this.run.yaw);
     } else if (this.state === 'ending') {
       if (this.run.smashed) this.run.smashAge += dt;
       this.ending -= dt;

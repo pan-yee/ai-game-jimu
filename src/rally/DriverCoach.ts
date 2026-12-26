@@ -89,7 +89,8 @@ export class DriverCoach {
     this.remaining = Math.max(0, this.remaining - Math.max(0, elapsed));
     while (this.cursor < this.gates.length) {
       const { open, a, b } = this.gates[this.cursor];
-      if (!open.used && !a.used && !b.used) {
+      const passedRow = r.d + 1.2 >= open.d;
+      if ((!open.used && !a.used && !b.used) || (!open.used && !passedRow)) {
         const x = r.targetLane;
         this.mark(r.over || x === null ? 'wait' : x < 0 ? 'left' : x > 0 ? 'right' : 'middle');
         break;

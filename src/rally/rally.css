@@ -330,6 +330,8 @@
 .rr-panel.rr-time {
   font: 900 19px system-ui;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .rr-progress {
   position: absolute;
@@ -2316,5 +2318,640 @@
   .rr-smash-banner {
     top: 18%;
     padding: 8px 16px;
+  }
+}
+
+/* === v4.0.0 Active Driving & Vehicular Combat Action HUD === */
+body:has(.rr-race) #py-dock-wrap {
+  display: none !important;
+}
+.rr-left-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rr-rank {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  height: 45px;
+  padding: 0 12px;
+  border-radius: 15px;
+  border: 2px solid #fff;
+  background: linear-gradient(180deg, #274475, #10274c);
+  color: #fff;
+  box-shadow: 0 3px 0 #091834a6;
+  font-size: 18px;
+  font-weight: 1000;
+  white-space: nowrap;
+}
+.rr-rank svg {
+  align-self: center;
+  width: 1.05em;
+  height: 1.05em;
+  color: #a6c9f2;
+  fill: currentColor;
+}
+.rr-rank small {
+  font-size: 12px;
+  opacity: 0.78;
+}
+.rr-rank.rank-1 {
+  background: linear-gradient(180deg, #ffe95a, #ffae14);
+  color: var(--ink);
+  border-color: #fff7b3;
+  box-shadow: 0 3px 0 var(--ink), 0 0 16px #ffd82b88;
+}
+.rr-rank.rank-1 svg {
+  color: #b45309;
+}
+.rr-rank.rank-2 {
+  background: linear-gradient(180deg, #52efff, #1496e8);
+  color: var(--ink);
+  border-color: #e0fbff;
+}
+.rr-rank.rank-2 svg {
+  color: #0b4a7a;
+}
+.rr-rank.rank-3 {
+  background: linear-gradient(180deg, #ff9d5c, #d95b24);
+  color: #fff;
+  border-color: #ffe2c9;
+}
+.rr-rank.rank-3 svg {
+  color: #fff0d1;
+}
+
+.rr-nitro-hud {
+  position: absolute;
+  top: calc(var(--top) + 52px);
+  left: var(--pad);
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 214px;
+  padding: 5px 10px;
+  border-radius: 12px;
+  background: #0d2247eb;
+  border: 2px solid #63ebff;
+  box-shadow: 0 3px 0 #081733a8;
+  color: #fff;
+  font-size: 12px;
+  pointer-events: none;
+  transition: border-color 0.16s, box-shadow 0.16s;
+}
+.rr-nitro-hud.active {
+  border-color: #ffe245;
+  box-shadow: 0 3px 0 #081733, 0 0 20px #2ef5ffcc;
+}
+.rr-nitro-hud.full {
+  border-color: #ffe245;
+}
+.rr-nitro-hud.low {
+  border-color: #5b79a6;
+  opacity: 0.85;
+}
+.rr-nitro-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: #5ef6ff;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+.rr-nitro-hud.active .rr-nitro-tag {
+  color: #ffe44d;
+}
+.rr-nitro-tag svg {
+  width: 1.15em;
+  height: 1.15em;
+  fill: currentColor;
+}
+.rr-nitro-track {
+  flex: 1;
+  height: 9px;
+  border-radius: 99px;
+  background: #1b3868;
+  overflow: hidden;
+  border: 1px solid #ffffff38;
+}
+.rr-nitro-track i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform-origin: left;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #16e6ff, #ffe43d 75%, #ff8224);
+  transition: transform 60ms linear;
+}
+.rr-nitro-hud.active .rr-nitro-track i {
+  background: linear-gradient(90deg, #fff89c, #24f8ff, #ffbe26);
+}
+.rr-nitro-hud em {
+  font-style: normal;
+  font-size: 11px;
+  min-width: 30px;
+  text-align: right;
+  color: #dff9ff;
+}
+
+.rr-velocity.nitro {
+  color: #ffe84d;
+  transform: scale(1.09);
+  transition: transform 0.14s ease-out;
+}
+.rr-race.nitro-on::after {
+  opacity: 1;
+  box-shadow:
+    inset 0 0 96px rgba(24, 245, 255, 0.45),
+    inset 0 0 38px rgba(255, 218, 48, 0.34);
+}
+.rr-race.braking::after {
+  opacity: 1;
+  box-shadow: inset 0 0 72px rgba(255, 130, 36, 0.32);
+}
+
+.rr-reward.nitro {
+  background: linear-gradient(180deg, #6bffff, #19d4ff);
+  color: var(--ink);
+  border-color: #fff;
+}
+.rr-reward.smash {
+  background: linear-gradient(180deg, #ffe757, #ff8b24);
+  color: var(--ink);
+  border-color: #fff;
+}
+.rr-reward.takedown {
+  background: linear-gradient(180deg, #ff6b42, #e01e4a);
+  color: #fff;
+  border-color: #ffe34d;
+  box-shadow: 0 3px 0 var(--ink), 0 0 18px #ff4f38aa;
+}
+
+.rr-action-wrap {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+.rr-deck-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+  pointer-events: none;
+}
+.rr-stunt-float {
+  pointer-events: auto;
+  padding: 8px 20px;
+  min-height: 44px;
+  border-radius: 14px;
+  border: 3px solid #793e00;
+  font-size: clamp(14px, 2.3vmin, 19px);
+  font-weight: 1000;
+  color: #412708;
+  background: linear-gradient(180deg, #fff47c, #ffc21b);
+  box-shadow: 0 4px 0 var(--ink), 0 0 18px #ffd732aa;
+}
+.rr-stunt-float:disabled {
+  background: #142e52;
+  color: #ffeb73;
+  border-color: #ffde61;
+  box-shadow: 0 3px 0 var(--ink);
+}
+.rr-stunt-float.done {
+  background: #054556;
+  border-color: #54fde1;
+  color: #54fde1;
+}
+
+.rr-action-deck {
+  width: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  pointer-events: none;
+}
+.rr-steer-cluster,
+.rr-combat-cluster {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  pointer-events: none;
+}
+.rr-steer-cluster {
+  align-items: flex-start;
+}
+.rr-combat-cluster {
+  align-items: flex-end;
+}
+.rr-steer-pair,
+.rr-skill-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.rally .rr-steer-btn,
+.rally .rr-act-btn {
+  position: relative;
+  overflow: hidden;
+  border: 2.5px solid #ffffffeb;
+  border-radius: 15px;
+  color: #fff;
+  font-weight: 1000;
+  box-shadow:
+    inset 0 2px 0 #ffffff52,
+    inset 0 -4px 0 #071938a8,
+    0 4px 0 #091a38c4;
+  transition: transform 60ms ease-out, filter 100ms;
+  white-space: nowrap;
+}
+.rally .rr-steer-btn kbd,
+.rally .rr-act-btn kbd {
+  position: static;
+  margin-left: 4px;
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: #071836bf;
+  color: #cde8ff;
+  font: 800 10px/1.15 ui-monospace, SFMono-Regular, Consolas, monospace;
+  letter-spacing: 0;
+  pointer-events: none;
+  flex-shrink: 0;
+}
+.rally .rr-steer-btn[data-steer='1'] kbd {
+  margin-left: 0;
+  margin-right: 4px;
+}
+@media (hover: none), (pointer: coarse) {
+  .rally .rr-steer-btn kbd,
+  .rally .rr-act-btn kbd {
+    display: none;
+  }
+}
+
+.rally .rr-steer-btn {
+  min-width: 78px;
+  height: 58px;
+  padding: 0 14px;
+  font-size: 16px;
+  background: linear-gradient(180deg, #2b5082eb, #10284feb);
+  gap: 5px;
+}
+.rally .rr-steer-btn[data-steer='1'] {
+  flex-direction: row-reverse;
+}
+.rally .rr-steer-btn.suggest {
+  background: linear-gradient(180deg, #6effbf, #16d692);
+  color: #043934;
+  border-color: #d9fff0;
+  box-shadow: 0 4px 0 #064d42, 0 0 16px #3affab99;
+}
+.rally .rr-steer-btn.held,
+.rally .rr-steer-btn.chosen {
+  background: linear-gradient(180deg, #6eeeff, #14aff5);
+  color: var(--ink);
+}
+.rally .rr-steer-btn.held {
+  transform: translateY(3px) scale(0.97);
+}
+
+.rally .rr-brake-btn {
+  width: 164px;
+  height: 44px;
+  padding: 0 12px;
+  font-size: 13px;
+  background: linear-gradient(180deg, #3c4868eb, #1a243deb);
+  border-color: #a8bddc;
+  color: #e6f0ff;
+}
+.rally .rr-brake-btn.active {
+  background: linear-gradient(180deg, #ff993b, #d94a1f);
+  border-color: #fff3c2;
+  color: #fff;
+  transform: translateY(2px);
+}
+
+.rally .rr-missile-btn,
+.rally .rr-jump-btn {
+  min-width: 104px;
+  height: 50px;
+  padding: 0 11px;
+  font-size: 13px;
+  gap: 6px;
+  isolation: isolate;
+}
+.rally .rr-missile-btn span,
+.rally .rr-jump-btn span {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.1;
+  text-align: left;
+}
+.rally .rr-missile-btn small,
+.rally .rr-jump-btn small {
+  font-size: 10px;
+  opacity: 0.88;
+}
+.rally .rr-missile-btn {
+  background: linear-gradient(180deg, #ff7a29, #cf2b24);
+  border-color: #ffe28a;
+}
+.rally .rr-missile-btn.ready {
+  box-shadow:
+    inset 0 2px 0 #ffffff66,
+    inset 0 -4px 0 #7f1414,
+    0 4px 0 var(--ink),
+    0 0 14px #ff6e2488;
+}
+.rally .rr-jump-btn {
+  background: linear-gradient(180deg, #27d69a, #0a8d6b);
+  border-color: #b4ffdf;
+}
+.rally .rr-jump-btn.ready {
+  box-shadow:
+    inset 0 2px 0 #ffffff66,
+    inset 0 -4px 0 #055240,
+    0 4px 0 var(--ink),
+    0 0 14px #24e8a677;
+}
+.rally .rr-missile-btn.cooling,
+.rally .rr-jump-btn.cooling {
+  background: #142a4ce8;
+  border-color: #6a87b3;
+  color: #b7d0f0;
+  filter: saturate(0.5);
+}
+.rally .rr-missile-btn.cooling::after,
+.rally .rr-jump-btn.cooling::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 4px;
+  width: var(--cd, 0%);
+  background: #ffe045;
+  pointer-events: none;
+}
+
+.rally .rr-nitro-btn {
+  min-width: 216px;
+  height: 58px;
+  padding: 0 16px;
+  font-size: 17px;
+  letter-spacing: 0.05em;
+  background: linear-gradient(180deg, #1b4d82eb, #0c264deb);
+  border: 3px solid #4bf4ff;
+  color: #fff;
+  isolation: isolate;
+}
+.rally .rr-nitro-btn::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: var(--fill, 45%);
+  background: linear-gradient(90deg, #00c6ff99, #29f6ffbb 65%, #ffdf38cc);
+  transition: width 60ms linear;
+  pointer-events: none;
+}
+.rally .rr-nitro-btn svg {
+  width: 1.35em;
+  height: 1.35em;
+  fill: #ffe43d;
+  color: #ffe43d;
+}
+.rally .rr-nitro-btn.ready {
+  box-shadow:
+    inset 0 2px 0 #ffffff78,
+    inset 0 -4px 0 #073d6b,
+    0 4px 0 var(--ink),
+    0 0 18px #26f2ff88;
+}
+.rally .rr-nitro-btn.active {
+  background: linear-gradient(180deg, #ffe957, #ff8b1f);
+  border-color: #fff;
+  color: var(--ink);
+  transform: translateY(2px) scale(1.03);
+  box-shadow:
+    0 3px 0 var(--ink),
+    0 0 26px #32f8ffcc;
+}
+.rally .rr-nitro-btn.active svg {
+  fill: var(--ink);
+  color: var(--ink);
+}
+.rally .rr-nitro-btn.empty {
+  border-color: #53709c;
+  opacity: 0.68;
+}
+
+.rr-combat-summary {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  color: #153c6e;
+}
+.rr-combat-summary span {
+  padding: 3px 9px;
+  border-radius: 99px;
+  background: #e5f3ff;
+  border: 1.5px solid #96c7f5;
+}
+.rr-combat-summary b {
+  color: #d9381e;
+}
+
+@media (max-width: 890px) {
+  .rr-deck-meta .rr-kit {
+    display: none;
+  }
+  .rr-rank {
+    height: 39px;
+    padding: 0 9px;
+    font-size: 14px;
+    border-radius: 13px;
+  }
+  .rr-rank small {
+    font-size: 10px;
+  }
+  .rr-left-group {
+    gap: 5px;
+  }
+  .rr-nitro-hud {
+    top: calc(var(--top) + 74px);
+    width: 162px;
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+  .rr-notice {
+    top: calc(var(--top) + 104px);
+  }
+  .rr-combo {
+    top: calc(var(--top) + 138px);
+  }
+  .rr-reward {
+    top: calc(var(--top) + 74px);
+    font-size: 13px;
+  }
+  .rr-deck-meta .rr-kit {
+    font-size: 11px;
+    padding: 3px 10px;
+  }
+  .rally .rr-steer-btn {
+    min-width: 66px;
+    height: 54px;
+    padding: 0 10px;
+    font-size: 14px;
+  }
+  .rally .rr-brake-btn {
+    width: 140px;
+    height: 44px;
+    font-size: 12px;
+  }
+  .rally .rr-missile-btn,
+  .rally .rr-jump-btn {
+    min-width: 78px;
+    height: 48px;
+    padding: 0 8px;
+    font-size: 12px;
+    gap: 4px;
+  }
+  .rally .rr-nitro-btn {
+    min-width: 164px;
+    height: 54px;
+    padding: 0 12px;
+    font-size: 14px;
+  }
+}
+@media (max-width: 430px) {
+  .rr-rank {
+    height: 36px;
+    padding: 0 7px;
+    font-size: 13px;
+  }
+  .rr-rank svg {
+    display: none;
+  }
+  .rr-tally {
+    gap: 6px;
+    padding: 0 8px;
+    font-size: 14px;
+    height: 36px;
+  }
+  .rr-tally .rr-hearts {
+    gap: 2px;
+  }
+  .rr-velocity {
+    font-size: 16px;
+  }
+  .rr-panel.rr-time {
+    height: 36px;
+    padding: 0 8px;
+    font-size: 14px;
+  }
+  .rr-nitro-hud {
+    top: calc(var(--top) + 72px);
+    width: 148px;
+    padding: 3px 7px;
+  }
+  .rr-steer-pair,
+  .rr-skill-row {
+    gap: 6px;
+  }
+  .rally .rr-steer-btn {
+    min-width: 64px;
+    height: 52px;
+    padding: 0 8px;
+    font-size: 13px;
+  }
+  .rally .rr-brake-btn {
+    width: 134px;
+    height: 44px;
+  }
+  .rally .rr-missile-btn,
+  .rally .rr-jump-btn {
+    min-width: 74px;
+    height: 46px;
+    padding: 0 7px;
+    font-size: 11.5px;
+  }
+  .rally .rr-nitro-btn {
+    min-width: 154px;
+    height: 52px;
+    padding: 0 10px;
+    font-size: 13px;
+  }
+}
+@media (max-height: 535px) and (orientation: landscape) {
+  .rr-score-live {
+    display: none !important;
+  }
+  .rr-progress {
+    width: 26%;
+    left: 52%;
+  }
+  .rr-rank {
+    height: 36px;
+    padding: 0 9px;
+    font-size: 13px;
+  }
+  .rr-nitro-hud {
+    top: calc(var(--top) + 43px);
+    width: 164px;
+    padding: 3px 8px;
+    font-size: 11px;
+  }
+  .rr-notice {
+    top: calc(var(--top) + 43px);
+  }
+  .rr-reward {
+    top: calc(var(--top) + 43px);
+  }
+  .rr-combo {
+    top: calc(var(--top) + 74px);
+  }
+  .rr-deck-meta .rr-kit {
+    display: none;
+  }
+  .rr-action-deck {
+    gap: 8px;
+  }
+  .rr-steer-cluster,
+  .rr-combat-cluster {
+    gap: 5px;
+  }
+  .rally .rr-steer-btn {
+    min-width: 68px;
+    height: 48px;
+    padding: 0 10px;
+    font-size: 13px;
+  }
+  .rally .rr-brake-btn {
+    width: 144px;
+    height: 44px;
+    font-size: 12px;
+  }
+  .rally .rr-missile-btn,
+  .rally .rr-jump-btn {
+    min-width: 82px;
+    height: 44px;
+    padding: 0 8px;
+    font-size: 12px;
+  }
+  .rally .rr-nitro-btn {
+    min-width: 172px;
+    height: 48px;
+    padding: 0 12px;
+    font-size: 14px;
   }
 }

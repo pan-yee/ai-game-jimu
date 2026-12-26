@@ -412,6 +412,48 @@ export function drawTrack(
       c.restore();
     }
   }
+  // v4.0.0 AI Rival Brick Trucks & Rocket Missiles in 2D canvas mode
+  if (!lobby && run.build && run.rivals.length) {
+    const visibleRivals = run.rivals
+      .filter((r) => (!r.wrecked || r.wreckAge < 1.2) && r.d - run.d > -1.5 && r.d - run.d < 48)
+      .sort((a, b) => b.d - a.d);
+    for (const r of visibleRivals) {
+      const z = r.d - run.d;
+      const s = scale(z);
+      const lift = r.wrecked ? Math.max(0, 4 * r.wreckAge - 9 * r.wreckAge * r.wreckAge) : 0;
+      const rx = axis(z) + (r.x + (r.wrecked ? (r.id % 2 ? 1 : -1) * r.wreckAge * 4 : 0)) * s;
+      const ry = screenY(z) - (r.air + lift) * s * 0.65;
+      const bodyHex = cssHex(r.color);
+      const accentHex = cssHex(r.accent);
+      c.save();
+      c.translate(rx, ry);
+      if (r.wrecked) c.rotate(r.wreckAge * 7);
+      else c.rotate(r.yaw * 0.14);
+      c.scale(s, s);
+      rect('#15223d', 0, 0.1, 2.18, 2.16);
+      rect(bodyHex, 0, -0.08, 2.1, 1.9);
+      rect('#fff8e2', 0, -0.1, 0.34, 1.85);
+      rect('#122444', 0, -0.25, 1.56, 0.98);
+      rect('#5ee8ff', 0, -0.52, 1.38, 0.24);
+      rect(accentHex, 0, -0.92, 1.85, 0.26);
+      for (const side of [-1, 1]) {
+        rect('#15223d', side * 1.05, 0.5, 0.5, 0.9);
+        rect('#ff2b3d', side * 0.62, 0.72, 0.36, 0.2);
+      }
+      c.restore();
+    }
+    for (const m of run.missiles) {
+      if (!m.alive) continue;
+      const z = m.d - run.d;
+      if (z < -1 || z > 52) continue;
+      const s = scale(z);
+      const mx = axis(z) + m.x * s;
+      const my = screenY(z) - m.y * s * 0.65;
+      rect('#ff8018', mx, my + 0.6 * s, 0.36 * s, 1.1 * s);
+      rect('#fff8eb', mx, my, 0.38 * s, 0.9 * s);
+      rect('#ff3b2f', mx, my - 0.55 * s, 0.32 * s, 0.36 * s);
+    }
+  }
   const size = lobby ? Math.min(w / 10, h / 7) : base;
   const x = center + run.x * base,
     y = (lobby ? (studio && w <= h ? 0.26 : 0.51) : 0.71) * h;
@@ -480,12 +522,18 @@ export function drawTrack(
         rect([body, '#fff', '#ffcd08'][k], x, y - k * 0.17, 0.3, 0.255);
     }
   }
-  if (run.turbine)
+  if (run.turbine || run.nitroActive)
     for (const side of [-1, 1]) {
-      rect('#182439', side * 0.55, 0.91, 0.55, 0.58);
-      rect('#ff681b', side * 0.55, 1.22, 0.42, 0.61);
-      rect('#ffed22', side * 0.55, 1.31, 0.24, 0.58 + 0.3 * Math.sin(clock * 28));
+      const fLen = run.nitroActive ? 1.15 : 0.61;
+      if (run.turbine) rect('#182439', side * 0.55, 0.91, 0.55, 0.58);
+      rect(run.nitroActive ? '#18f5ff' : '#ff681b', side * 0.55, 1.22 + (run.nitroActive ? 0.2 : 0), run.nitroActive ? 0.52 : 0.42, fLen);
+      rect('#ffed22', side * 0.55, 1.31, 0.28, fLen * 0.85 + 0.3 * Math.sin(clock * 28));
     }
+  if (run.nitroActive && !lobby) {
+    // Glowing cyan-gold Ramming Shield prow in 2D mode
+    rect('#1ef5ff', 0, -1.36, 2.52, 0.34);
+    rect('#ffe033', 0, -1.5, 2.12, 0.14);
+  }
   if (run.magnet) {
     rect('#701bd1', 0, 0.73, 1.22, 0.32);
     for (const side of [-1, 1]) {

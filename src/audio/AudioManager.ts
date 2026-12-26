@@ -396,6 +396,112 @@ export class AudioManager {
     });
   }
 
+  /** Roaring twin-turbine ignition whoosh when Nitro Overdrive engages. */
+  public playNitroIgnite(): void {
+    const ctx = this._ctx;
+    if (!ctx || ctx.state !== 'running' || this._sfxVolume <= 0.001) return;
+    const dest = this._sfxDest(ctx);
+    const now = ctx.currentTime;
+    [
+      { type: 'sawtooth' as OscillatorType, from: 135, to: 520, peak: 0.16, dur: 0.26, delay: 0 },
+      { type: 'triangle' as OscillatorType, from: 270, to: 980, peak: 0.12, dur: 0.24, delay: 0.03 },
+    ].forEach(({ type, from, to, peak, dur, delay }) => {
+      const t = now + delay;
+      const osc = ctx.createOscillator();
+      const level = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(from, t);
+      osc.frequency.exponentialRampToValueAtTime(to, t + dur);
+      level.gain.setValueAtTime(0, t);
+      level.gain.linearRampToValueAtTime(peak * this._sfxVolume, t + 0.02);
+      level.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      osc.connect(level);
+      level.connect(dest);
+      osc.start(t);
+      osc.stop(t + dur + 0.01);
+    });
+  }
+
+  /** Crisp twin brick-missile launch swoosh. */
+  public playMissileLaunch(): void {
+    const ctx = this._ctx;
+    if (!ctx || ctx.state !== 'running' || this._sfxVolume <= 0.001) return;
+    const dest = this._sfxDest(ctx);
+    const now = ctx.currentTime;
+    [0, 0.055].forEach((delay, idx) => {
+      const t = now + delay;
+      const osc = ctx.createOscillator();
+      const level = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(760 + idx * 90, t);
+      osc.frequency.exponentialRampToValueAtTime(190, t + 0.16);
+      level.gain.setValueAtTime(0, t);
+      level.gain.linearRampToValueAtTime(0.15 * this._sfxVolume, t + 0.01);
+      level.gain.exponentialRampToValueAtTime(0.0001, t + 0.17);
+      osc.connect(level);
+      level.connect(dest);
+      osc.start(t);
+      osc.stop(t + 0.18);
+    });
+  }
+
+  /** Bright high-speed Doppler chime on Near-Miss swerve (+NITRO). */
+  public playNearMiss(): void {
+    const ctx = this._ctx;
+    if (!ctx || ctx.state !== 'running' || this._sfxVolume <= 0.001) return;
+    const dest = this._sfxDest(ctx);
+    const now = ctx.currentTime;
+    [880, 1318.5].forEach((hz, i) => {
+      const t = now + i * 0.045;
+      const osc = ctx.createOscillator();
+      const level = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(hz, t);
+      osc.frequency.exponentialRampToValueAtTime(hz * 1.22, t + 0.12);
+      level.gain.setValueAtTime(0, t);
+      level.gain.linearRampToValueAtTime(0.13 * this._sfxVolume, t + 0.008);
+      level.gain.exponentialRampToValueAtTime(0.0001, t + 0.15);
+      osc.connect(level);
+      level.connect(dest);
+      osc.start(t);
+      osc.stop(t + 0.16);
+    });
+  }
+
+  /** Heavy brick-shatter boom + triumph sting on Rival Takedown / Nitro Barrier Smash. */
+  public playTakedown(): void {
+    const ctx = this._ctx;
+    if (!ctx || ctx.state !== 'running' || this._sfxVolume <= 0.001) return;
+    const dest = this._sfxDest(ctx);
+    const now = ctx.currentTime;
+    const boom = ctx.createOscillator();
+    const bg = ctx.createGain();
+    boom.type = 'triangle';
+    boom.frequency.setValueAtTime(240, now);
+    boom.frequency.exponentialRampToValueAtTime(48, now + 0.28);
+    bg.gain.setValueAtTime(0, now);
+    bg.gain.linearRampToValueAtTime(0.28 * this._sfxVolume, now + 0.008);
+    bg.gain.exponentialRampToValueAtTime(0.0001, now + 0.3);
+    boom.connect(bg);
+    bg.connect(dest);
+    boom.start(now);
+    boom.stop(now + 0.31);
+    [523.25, 783.99, 1046.5].forEach((hz, i) => {
+      const t = now + 0.04 + i * 0.045;
+      const osc = ctx.createOscillator();
+      const level = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(hz, t);
+      level.gain.setValueAtTime(0, t);
+      level.gain.linearRampToValueAtTime(0.13 * this._sfxVolume, t + 0.008);
+      level.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+      osc.connect(level);
+      level.connect(dest);
+      osc.start(t);
+      osc.stop(t + 0.23);
+    });
+  }
+
   /** 1. Crisp ABS plastic brick pickup click with +0.03 semitone pitch ramp */
   public playBrickPickup(isGold = false): void {
     const ctx = this.ctx;
