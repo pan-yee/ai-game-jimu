@@ -385,24 +385,36 @@ export function startMiniRally(pm: Platform) {
     canvas.width = Math.round(w * ratio);
     canvas.height = Math.round(h * ratio);
     c.scale(ratio, ratio);
+    const isLand = w > h;
     const safe =
       info.safeArea && info.safeArea.right <= w && info.safeArea.bottom <= h ? info.safeArea : undefined;
-    const insetX = safe?.left || 0,
-      insetY = safe?.top || 0;
-    const maxX = safe?.right || w,
-      maxY = safe?.bottom || h;
+    let menu: { left: number; bottom: number } | undefined;
+    try {
+      menu = api.getMenuButtonBoundingClientRect?.();
+    } catch {
+      /* hosts without a native menu */
+    }
+    const isKuaishou = typeof (globalThis as Record<string, unknown>).ks !== 'undefined';
+    const sbTop = Math.max(safe?.top || 0, (info as Info & { statusBarHeight?: number }).statusBarHeight || 0);
+    const menuBottom = menu && menu.bottom > 0 && menu.bottom < h * 0.28 ? menu.bottom + 8 : 0;
+    const insetX = Math.max(safe?.left || 0, isKuaishou && isLand ? Math.max(44, Math.round(w * 0.055)) : 0);
+    const insetY = isKuaishou
+      ? isLand
+        ? Math.max(sbTop + 48, 56, menuBottom)
+        : Math.max(sbTop + 56, 104, menuBottom)
+      : safe?.top || 0;
+    const maxX = Math.min(safe?.right || w, w - (isKuaishou && isLand ? Math.max(44, Math.round(w * 0.055)) : 0));
+    const maxY = safe?.bottom || h;
     unit = hud.u = Math.min((maxX - insetX) / 348, (maxY - insetY) / 336, 1.6);
     const left = insetX + 12 * unit,
-      top = insetY + 10 * unit,
+      top = insetY + (isKuaishou ? 4 : 10) * unit,
       right = maxX - 12 * unit,
       bottom = maxY - 12 * unit;
     let toolsRight = right;
-    try {
-      const menu = api.getMenuButtonBoundingClientRect?.();
-      if (menu && menu.bottom > top && menu.left > left + 130 * unit)
-        toolsRight = Math.min(toolsRight, menu.left - 9 * unit);
-    } catch {
-      /* hosts without a native menu */
+    if (menu && menu.bottom > top && menu.left > left + 130 * unit) {
+      toolsRight = Math.min(toolsRight, menu.left - 9 * unit);
+    } else if (isKuaishou) {
+      toolsRight = Math.min(toolsRight, right - (isLand ? 116 : 96));
     }
     hud.view = { w, h, left, top, right, bottom, toolsRight };
     if (scene3d) {
