@@ -752,11 +752,12 @@
     width: min(44vw, 70vh);
   }
   .rr-route {
-    margin-top: 3vh;
+    margin-top: 2.2vh;
     font-size: 12px;
   }
   .rr-route button {
-    min-height: 29px;
+    min-height: 36px;
+    min-width: 44px;
   }
   .rr-start {
     bottom: 6%;
